@@ -185,9 +185,10 @@ export default function App() {
         <WinnerPopupModal
           key={winnerKey}
           winner={room.winner}
+          winners={room.winners}
           round={room.round}
           winPattern={room.winPattern}
-          isMe={room.winner.playerId === playerId}
+          currentPlayerId={playerId}
           isHost={isHostView}
           onNewRound={newRound}
           onClose={() => setDismissedWinnerKey(winnerKey)}
@@ -210,6 +211,7 @@ export default function App() {
           calledNumbers={room.calledNumbers}
           players={room.players}
           winner={room.winner}
+          winners={room.winners}
           messages={room.messages}
           connected={connected}
           isHost={isHostView}
@@ -330,6 +332,7 @@ export default function App() {
             {room.winner && (
               <WinnerBanner
                 winner={room.winner}
+                winners={room.winners}
                 isMe={room.winner.playerId === playerId}
                 isHost={isHostView}
                 onNewRound={newRound}

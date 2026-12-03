@@ -13,9 +13,11 @@ import {
   RotateCcw,
   Sparkles,
   Sun,
+  Timer,
   Trophy,
   Volume2,
   VolumeX,
+  Zap,
 } from 'lucide-react';
 import {
   BINGO_COLUMN_THEMES,
@@ -24,6 +26,8 @@ import {
   PlayerPublic,
   WinPattern,
   WinnerInfo,
+  formatRankMedal,
+  formatRankTitle,
   getBallTheme,
 } from '../types/bingo';
 
@@ -38,6 +42,7 @@ interface BigScreenViewProps {
   calledNumbers: number[];
   players: PlayerPublic[];
   winner: WinnerInfo | null;
+  winners?: WinnerInfo[];
   messages: ChatMessage[];
   connected: boolean;
   isHost: boolean;
@@ -71,6 +76,7 @@ export const BigScreenView: React.FC<BigScreenViewProps> = ({
   calledNumbers,
   players,
   winner,
+  winners,
   messages,
   connected,
   isHost,
@@ -87,6 +93,7 @@ export const BigScreenView: React.FC<BigScreenViewProps> = ({
   const [darkStage, setDarkStage] = useState<boolean>(true);
   const [showQr, setShowQr] = useState<boolean>(true);
   const [showChatStrip, setShowChatStrip] = useState<boolean>(true);
+  const [activeWinnerIdx, setActiveWinnerIdx] = useState<number>(0);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(() =>
     Boolean(document.fullscreenElement)
   );
@@ -189,13 +196,17 @@ export const BigScreenView: React.FC<BigScreenViewProps> = ({
     ? 'border-emerald-700/70 bg-[#14392E] hover:bg-[#1B4A3C] text-emerald-50'
     : 'border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700';
 
+  const list =
+    winners && winners.length > 0 ? winners : winner ? [winner] : [];
+  const currentWinner = list[activeWinnerIdx] || list[0] || winner;
+
   const winningCells = new Set<number>();
-  if (winner) {
-    winner.winningLines.forEach((line) =>
+  if (currentWinner) {
+    currentWinner.winningLines.forEach((line) =>
       line.forEach((idx) => winningCells.add(idx))
     );
   }
-  const winnerMarkedSet = new Set(winner?.markedIndices ?? []);
+  const winnerMarkedSet = new Set(currentWinner?.markedIndices ?? []);
 
   return (
     <div className={`min-h-screen flex flex-col ${surfaceBg} transition-colors`}>
@@ -308,7 +319,7 @@ export const BigScreenView: React.FC<BigScreenViewProps> = ({
       <main className="flex-1 max-w-[1600px] w-full mx-auto p-4 sm:p-6 lg:p-8 flex flex-col justify-center gap-5">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6 items-stretch">
           <section className="lg:col-span-5 flex flex-col gap-5">
-            {winner ? (
+            {currentWinner ? (
               <div
                 className={`rounded-3xl border p-6 sm:p-7 flex-1 flex flex-col justify-between ${
                   darkStage
@@ -317,19 +328,78 @@ export const BigScreenView: React.FC<BigScreenViewProps> = ({
                 }`}
               >
                 <div>
+                  {list.length > 1 && (
+                    <div className="mb-4 pb-3 border-b border-white/20">
+                      <p className="text-xs font-semibold text-amber-300 mb-2">
+                        ผู้ชนะ BINGO ในรอบนี้ ({list.length} คน เรียงตามความเร็ว):
+                      </p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {list.map((w, idx) => {
+                          const rankNum = w.rank ?? idx + 1;
+                          const medal = formatRankMedal(rankNum);
+                          const deltaStr =
+                            rankNum === 1
+                              ? 'เร็วที่สุด'
+                              : w.timeDeltaMs && w.timeDeltaMs > 0
+                              ? `+${(w.timeDeltaMs / 1000).toFixed(2)}s`
+                              : `อันดับ ${rankNum}`;
+
+                          return (
+                            <button
+                              key={w.playerId}
+                              type="button"
+                              onClick={() => setActiveWinnerIdx(idx)}
+                              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 border ${
+                                activeWinnerIdx === idx
+                                  ? 'bg-amber-300 border-amber-200 text-slate-950 shadow-md scale-105'
+                                  : 'bg-white/10 hover:bg-white/20 border-white/15 text-white'
+                              }`}
+                            >
+                              <span>{medal}</span>
+                              <span className="truncate max-w-[120px]">{w.playerName}</span>
+                              <span
+                                className={`text-[10px] px-1.5 py-0.5 rounded ${
+                                  activeWinnerIdx === idx
+                                    ? 'bg-slate-950/20 text-slate-950 font-extrabold'
+                                    : 'bg-white/15 text-emerald-100'
+                                }`}
+                              >
+                                {deltaStr}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
                   <div className="flex items-center gap-4">
-                    <div className="w-16 h-16 rounded-2xl bg-amber-400 text-slate-950 flex items-center justify-center shrink-0">
+                    <div className="w-16 h-16 rounded-2xl bg-amber-400 text-slate-950 flex items-center justify-center shrink-0 shadow-sm">
                       <Trophy className="w-8 h-8" />
                     </div>
                     <div className="min-w-0">
-                      <p className="text-xs sm:text-sm font-semibold text-amber-300">
-                        ผู้ชนะรอบที่ {round}
-                      </p>
-                      <h1 className="text-2xl sm:text-4xl font-extrabold leading-tight truncate">
-                        {winner.playerName} ชนะ BINGO!
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="px-2.5 py-0.5 rounded-full bg-amber-300 text-slate-950 text-xs font-extrabold tabular-nums">
+                          {formatRankMedal(currentWinner.rank)} {formatRankTitle(currentWinner.rank)}
+                        </span>
+                        {currentWinner.reactionTimeMs !== undefined && (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-black/30 text-amber-200 text-xs font-semibold tabular-nums">
+                            <Zap className="w-3 h-3 text-amber-300" />
+                            ความเร็ว {(currentWinner.reactionTimeMs / 1000).toFixed(2)} วิ
+                          </span>
+                        )}
+                        {currentWinner.rank && currentWinner.rank > 1 && currentWinner.timeDeltaMs !== undefined && currentWinner.timeDeltaMs > 0 && (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-white/20 text-emerald-100 text-xs font-medium tabular-nums">
+                            <Timer className="w-3 h-3 text-emerald-300" />
+                            ช้ากว่าอันดับ 1 +{(currentWinner.timeDeltaMs / 1000).toFixed(2)} วิ
+                          </span>
+                        )}
+                      </div>
+                      <h1 className="text-2xl sm:text-4xl font-extrabold leading-tight truncate mt-1">
+                        {currentWinner.playerName} ชนะ BINGO!
                       </h1>
                       <p className="text-xs sm:text-sm text-emerald-100/85 mt-1 tabular-nums">
-                        สุ่มทั้งหมด {winner.calledCount} หมายเลข
+                        รอบที่ {round} · สุ่มทั้งหมด {currentWinner.calledCount} หมายเลข
                       </p>
                     </div>
                   </div>
@@ -337,7 +407,7 @@ export const BigScreenView: React.FC<BigScreenViewProps> = ({
                   <div className="mt-6 flex flex-col sm:flex-row items-center gap-5">
                     <div className="w-52 shrink-0">
                       <div className="grid grid-cols-5 gap-1.5">
-                        {winner.board.map((num, idx) => {
+                        {currentWinner.board.map((num, idx) => {
                           const isWin = winningCells.has(idx);
                           const isMarked = winnerMarkedSet.has(idx) || idx === 12;
                           return (
@@ -358,7 +428,7 @@ export const BigScreenView: React.FC<BigScreenViewProps> = ({
                       </div>
                     </div>
                     <p className="text-sm sm:text-base text-emerald-100/90 leading-relaxed text-center sm:text-left">
-                      ช่องสีเหลืองทองคือแถวที่ทำบิงโกสำเร็จบนกระดานของ {winner.playerName}
+                      ช่องสีเหลืองทองคือแถวที่ทำบิงโกสำเร็จบนกระดานของ {currentWinner.playerName}
                     </p>
                   </div>
                 </div>

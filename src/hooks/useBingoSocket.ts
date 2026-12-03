@@ -279,6 +279,10 @@ export function useBingoSocket() {
                     data.payload.winner !== undefined
                       ? data.payload.winner
                       : prev.winner,
+                  winners:
+                    data.payload.winners !== undefined
+                      ? data.payload.winners
+                      : prev.winners,
                 }
               : prev
           );
@@ -293,6 +297,7 @@ export function useBingoSocket() {
                   ...prev,
                   status: 'FINISHED',
                   winner: data.payload.winner,
+                  winners: data.payload.winners || [data.payload.winner],
                   players: data.payload.players,
                 }
               : prev

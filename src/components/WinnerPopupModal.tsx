@@ -1,13 +1,19 @@
 import React, { useEffect, useRef } from 'react';
 import { motion } from 'motion/react';
-import { Crown, RotateCcw, Sparkles, Trophy, X } from 'lucide-react';
-import { WinPattern, WinnerInfo } from '../types/bingo';
+import { Crown, RotateCcw, Sparkles, Timer, Trophy, X, Zap } from 'lucide-react';
+import {
+  WinPattern,
+  WinnerInfo,
+  formatRankMedal,
+  formatRankTitle,
+} from '../types/bingo';
 
 interface WinnerPopupModalProps {
   winner: WinnerInfo;
+  winners?: WinnerInfo[];
   round: number;
   winPattern: WinPattern;
-  isMe: boolean;
+  currentPlayerId: string;
   isHost: boolean;
   onNewRound: () => void;
   onClose: () => void;
@@ -37,14 +43,23 @@ const CONFETTI_COLORS = [
 
 export const WinnerPopupModal: React.FC<WinnerPopupModalProps> = ({
   winner,
+  winners,
   round,
   winPattern,
-  isMe,
+  currentPlayerId,
   isHost,
   onNewRound,
   onClose,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  const list = winners && winners.length > 0 ? winners : [winner];
+  const [activeIdx, setActiveIdx] = React.useState<number>(() => {
+    const meIdx = list.findIndex((w) => w.playerId === currentPlayerId);
+    return meIdx !== -1 ? meIdx : 0;
+  });
+  const currentWinner = list[activeIdx] || winner;
+  const isMe = currentWinner.playerId === currentPlayerId;
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -101,7 +116,6 @@ export const WinnerPopupModal: React.FC<WinnerPopupModalProps> = ({
 
     const w = window.innerWidth;
     const h = window.innerHeight;
-    // Left and right celebratory cannon bursts + top shower
     spawnBurst(w * 0.15, h * 0.85, 55, Math.PI * 0.45, -Math.PI * 0.35);
     spawnBurst(w * 0.85, h * 0.85, 55, Math.PI * 0.45, -Math.PI * 0.65);
     spawnBurst(w * 0.5, h * 0.1, 45, Math.PI * 0.8, Math.PI * 0.5);
@@ -149,13 +163,13 @@ export const WinnerPopupModal: React.FC<WinnerPopupModalProps> = ({
       window.cancelAnimationFrame(animId);
       window.removeEventListener('resize', resize);
     };
-  }, [winner.playerId, round]);
+  }, [currentWinner.playerId, round]);
 
   const winningCells = new Set<number>();
-  winner.winningLines.forEach((line) =>
+  currentWinner.winningLines.forEach((line) =>
     line.forEach((idx) => winningCells.add(idx))
   );
-  const markedSet = new Set(winner.markedIndices);
+  const markedSet = new Set(currentWinner.markedIndices);
 
   const patternLabel =
     winPattern === 'LINE_1'
@@ -208,11 +222,60 @@ export const WinnerPopupModal: React.FC<WinnerPopupModalProps> = ({
         </button>
 
         <div className="relative p-6 sm:p-8 flex flex-col items-center text-center">
+          {list.length > 1 && (
+            <div className="w-full mb-4">
+              <p className="text-[11px] sm:text-xs font-semibold text-emerald-200/90 mb-2">
+                ผู้ชนะ BINGO ในรอบนี้ ({list.length} คน เรียงตามความเร็วกด):
+              </p>
+              <div className="flex flex-wrap items-center justify-center gap-1.5 sm:gap-2">
+                {list.map((w, i) => {
+                  const rankNum = w.rank ?? i + 1;
+                  const medal = formatRankMedal(rankNum);
+                  const isWinnerMe = w.playerId === currentPlayerId;
+                  const deltaStr =
+                    rankNum === 1
+                      ? 'เร็วที่สุด'
+                      : w.timeDeltaMs && w.timeDeltaMs > 0
+                      ? `+${(w.timeDeltaMs / 1000).toFixed(2)}s`
+                      : `อันดับ ${rankNum}`;
+
+                  return (
+                    <button
+                      key={w.playerId}
+                      type="button"
+                      onClick={() => setActiveIdx(i)}
+                      className={`min-h-[38px] px-3 py-1 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 border ${
+                        activeIdx === i
+                          ? 'bg-amber-300 border-amber-200 text-slate-950 shadow-md scale-105'
+                          : 'bg-white/15 hover:bg-white/25 border-white/20 text-white'
+                      }`}
+                    >
+                      <span>{medal}</span>
+                      <span className="truncate max-w-[110px]">
+                        {w.playerName}
+                        {isWinnerMe ? ' (คุณ)' : ''}
+                      </span>
+                      <span
+                        className={`text-[10px] px-1.5 py-0.5 rounded-md tabular-nums ${
+                          activeIdx === i
+                            ? 'bg-slate-950/20 text-slate-950 font-extrabold'
+                            : 'bg-white/15 text-emerald-100 font-medium'
+                        }`}
+                      >
+                        {deltaStr}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           <motion.div
             initial={{ scale: 0.4, rotate: -14 }}
             animate={{ scale: 1, rotate: 0 }}
             transition={{ type: 'spring', stiffness: 320, damping: 16, delay: 0.08 }}
-            className="relative mb-4"
+            className="relative mb-3"
           >
             <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-3xl bg-gradient-to-br from-amber-300 via-amber-400 to-orange-400 text-slate-950 flex items-center justify-center shadow-[0_12px_36px_rgba(251,191,36,0.5)] border-2 border-amber-100">
               {isMe ? (
@@ -230,37 +293,41 @@ export const WinnerPopupModal: React.FC<WinnerPopupModalProps> = ({
             </motion.div>
           </motion.div>
 
-          <motion.p
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.12 }}
-            className="text-xs sm:text-sm font-bold tracking-[0.2em] text-amber-300 uppercase"
-          >
-            {isMe ? 'ยินดีด้วย! คุณชนะแล้ว' : 'ขอแสดงความยินดีกับผู้ชนะ'}
-          </motion.p>
+          {/* Rank Badge */}
+          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-black/35 border border-amber-300/40 text-amber-300 text-xs sm:text-sm font-extrabold mb-1">
+            <span>{formatRankMedal(currentWinner.rank)}</span>
+            <span>{formatRankTitle(currentWinner.rank)}</span>
+            {isMe && <span className="text-emerald-300 font-bold">(ของคุณ)</span>}
+          </div>
 
           <motion.h2
             id="winner-popup-title"
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ delay: 0.16 }}
-            className="mt-1.5 font-display text-3xl sm:text-5xl font-extrabold tracking-tight text-white [text-wrap:balance]"
+            className="mt-1 font-display text-3xl sm:text-5xl font-extrabold tracking-tight text-white [text-wrap:balance]"
           >
-            {winner.playerName}
+            {currentWinner.playerName}
           </motion.h2>
 
-          <motion.p
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            transition={{ delay: 0.22 }}
-            className="mt-2 text-xs sm:text-sm text-emerald-100/85 tabular-nums"
-          >
-            รอบที่ {round}
-            <span aria-hidden="true"> · </span>
-            {patternLabel}
-            <span aria-hidden="true"> · </span>
-            สุ่มทั้งหมด {winner.calledCount} หมายเลข
-          </motion.p>
+          {/* Speed & timing metadata */}
+          <div className="mt-2.5 flex flex-wrap items-center justify-center gap-2 text-xs sm:text-sm">
+            {currentWinner.reactionTimeMs !== undefined && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-amber-400/20 border border-amber-300/35 text-amber-200 font-semibold tabular-nums">
+                <Zap className="w-3.5 h-3.5 text-amber-300" />
+                ความเร็ว { (currentWinner.reactionTimeMs / 1000).toFixed(2) } วิ
+              </span>
+            )}
+            {currentWinner.rank && currentWinner.rank > 1 && currentWinner.timeDeltaMs !== undefined && currentWinner.timeDeltaMs > 0 && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-white/15 border border-white/20 text-emerald-100 font-semibold tabular-nums">
+                <Timer className="w-3.5 h-3.5 text-emerald-300" />
+                ช้ากว่าอันดับ 1 +{ (currentWinner.timeDeltaMs / 1000).toFixed(2) } วิ
+              </span>
+            )}
+            <span className="text-emerald-100/80 tabular-nums">
+              รอบที่ {round} · {patternLabel} · สุ่มทั้งหมด {currentWinner.calledCount} หมายเลข
+            </span>
+          </div>
 
           <motion.div
             initial={{ opacity: 0, y: 14 }}
@@ -269,7 +336,7 @@ export const WinnerPopupModal: React.FC<WinnerPopupModalProps> = ({
             className="mt-6 w-full max-w-[290px] sm:max-w-[320px] bg-black/25 rounded-2xl border border-white/15 p-3.5 sm:p-4"
           >
             <div className="grid grid-cols-5 gap-1.5 sm:gap-2">
-              {winner.board.map((num, idx) => {
+              {currentWinner.board.map((num, idx) => {
                 const isWin = winningCells.has(idx);
                 const isMarked = markedSet.has(idx) || idx === 12;
                 return (

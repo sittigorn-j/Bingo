@@ -54,11 +54,13 @@ interface BingoRoom {
   players: Map<string, PlayerSession>;
   displays: Set<WebSocket>;
   winner: WinnerInfo | null;
+  winners: WinnerInfo[];
   messages: ChatMessage[];
   drawTimer: NodeJS.Timeout | null;
   cleanupTimer: NodeJS.Timeout | null;
   playersBroadcastTimer: NodeJS.Timeout | null;
   playersDirty: boolean;
+  lastBallCalledAt: number | null;
 }
 
 interface AliveWebSocket extends WebSocket {
@@ -191,6 +193,7 @@ function buildSnapshot(
     currentNumber: room.currentNumber,
     players: cachedPlayers ?? serializePlayers(room),
     winner: room.winner,
+    winners: room.winners,
     myRole: player.role,
     myBoard: player.board,
     myMarkedIndices: Array.from(player.markedIndices),
@@ -215,6 +218,7 @@ function buildDisplaySnapshot(
     currentNumber: room.currentNumber,
     players: cachedPlayers ?? serializePlayers(room),
     winner: room.winner,
+    winners: room.winners,
     myRole: 'DISPLAY',
     myBoard: [],
     myMarkedIndices: [],
@@ -356,7 +360,7 @@ function drawNextBall(room: BingoRoom): void {
     addSystemMessage(room, 'สุ่มครบทั้ง 75 หมายเลขแล้ว จบรอบนี้');
     broadcastEvent(room, {
       type: 'game:status',
-      payload: { status: room.status, winner: room.winner },
+      payload: { status: room.status, winner: room.winner, winners: room.winners },
     });
     return;
   }
@@ -365,6 +369,7 @@ function drawNextBall(room: BingoRoom): void {
   room.calledNumbers.push(nextNum);
   room.calledSet.add(nextNum);
   room.currentNumber = nextNum;
+  room.lastBallCalledAt = Date.now();
 
   broadcastEvent(room, {
     type: 'game:ball_called',
@@ -441,7 +446,7 @@ function handleDisconnect(ws: WebSocket): void {
     room.status = 'PAUSED';
     broadcastEvent(room, {
       type: 'game:status',
-      payload: { status: room.status, winner: room.winner },
+      payload: { status: room.status, winner: room.winner, winners: room.winners },
     });
   }
 
@@ -555,6 +560,7 @@ function handleClientMessage(ws: WebSocket, raw: string): void {
       players: new Map([[playerId, hostPlayer]]),
       displays: new Set(),
       winner: null,
+      winners: [],
       messages: [
         {
           id: crypto.randomUUID(),
@@ -568,6 +574,7 @@ function handleClientMessage(ws: WebSocket, raw: string): void {
       cleanupTimer: null,
       playersBroadcastTimer: null,
       playersDirty: false,
+      lastBallCalledAt: null,
     };
 
     rooms.set(code, room);
@@ -819,10 +826,11 @@ function handleClientMessage(ws: WebSocket, raw: string): void {
       if (room.status === 'LOBBY') {
         room.status = 'PLAYING';
         room.winner = null;
+        room.winners = [];
         addSystemMessage(room, `หัวหน้าห้องเริ่มเกมรอบที่ ${room.round} แล้ว ขอให้โชคดี!`);
         broadcastEvent(room, {
           type: 'game:status',
-          payload: { status: room.status, winner: null },
+          payload: { status: room.status, winner: null, winners: [] },
         });
         drawNextBall(room);
         startDrawTimer(room);
@@ -844,13 +852,13 @@ function handleClientMessage(ws: WebSocket, raw: string): void {
         stopDrawTimer(room);
         broadcastEvent(room, {
           type: 'game:status',
-          payload: { status: room.status, winner: null },
+          payload: { status: room.status, winner: null, winners: room.winners },
         });
       } else if (room.status === 'PAUSED') {
         room.status = 'PLAYING';
         broadcastEvent(room, {
           type: 'game:status',
-          payload: { status: room.status, winner: null },
+          payload: { status: room.status, winner: null, winners: room.winners },
         });
         startDrawTimer(room);
       }
@@ -864,7 +872,7 @@ function handleClientMessage(ws: WebSocket, raw: string): void {
         room.status = 'PLAYING';
         broadcastEvent(room, {
           type: 'game:status',
-          payload: { status: room.status, winner: null },
+          payload: { status: room.status, winner: null, winners: room.winners },
         });
       }
       drawNextBall(room);
@@ -874,7 +882,12 @@ function handleClientMessage(ws: WebSocket, raw: string): void {
 
     case 'game:claim_bingo': {
       if (player.role !== 'PLAYER') return;
-      if (room.status !== 'PLAYING' && room.status !== 'PAUSED') return;
+      if (
+        room.status !== 'PLAYING' &&
+        room.status !== 'PAUSED' &&
+        room.status !== 'FINISHED'
+      )
+        return;
 
       const markedArr = Array.from(player.markedIndices);
       const completedLines = checkCompletedLines(
@@ -915,9 +928,30 @@ function handleClientMessage(ws: WebSocket, raw: string): void {
         return;
       }
 
+      if (room.winners.some((w) => w.playerId === player.id)) {
+        sendEvent(ws, {
+          type: 'error:toast',
+          payload: {
+            code: 'ALREADY_CLAIMED',
+            message: 'คุณได้ประกาศ BINGO! ไปแล้วในรอบนี้',
+          },
+        });
+        return;
+      }
+
       stopDrawTimer(room);
       room.status = 'FINISHED';
       player.wins += 1;
+
+      const now = Date.now();
+      const reactionTimeMs = room.lastBallCalledAt
+        ? Math.max(0, now - room.lastBallCalledAt)
+        : undefined;
+
+      const topBefore = room.winners[0];
+      const timeDeltaMs = topBefore
+        ? Math.max(0, now - (topBefore.claimedAt ?? now))
+        : 0;
 
       const winnerInfo: WinnerInfo = {
         playerId: player.id,
@@ -926,22 +960,51 @@ function handleClientMessage(ws: WebSocket, raw: string): void {
         markedIndices: markedArr,
         winningLines,
         calledCount: room.calledNumbers.length,
+        claimedAt: now,
+        rank: room.winners.length + 1,
+        reactionTimeMs,
+        timeDeltaMs,
       };
-      room.winner = winnerInfo;
+
+      room.winners.push(winnerInfo);
+      room.winners.sort((a, b) => (a.claimedAt ?? 0) - (b.claimedAt ?? 0));
+      const trueFirst = room.winners[0];
+      room.winners.forEach((w, idx) => {
+        w.rank = idx + 1;
+        w.timeDeltaMs = Math.max(0, (w.claimedAt ?? 0) - (trueFirst.claimedAt ?? 0));
+      });
+      room.winner = trueFirst;
       room.playersDirty = false;
       if (room.playersBroadcastTimer) {
         clearTimeout(room.playersBroadcastTimer);
         room.playersBroadcastTimer = null;
       }
 
-      addSystemMessage(
-        room,
-        `BINGO! ${player.name} ชนะในรอบที่ ${room.round} (สุ่มไป ${room.calledNumbers.length} เลข)`
-      );
+      if (winnerInfo.rank === 1) {
+        const speedText =
+          reactionTimeMs !== undefined
+            ? ` (ความเร็ว: ${(reactionTimeMs / 1000).toFixed(2)} วินาที)`
+            : '';
+        addSystemMessage(
+          room,
+          `🏆 BINGO! ${player.name} กดเร็วที่สุด คว้าอันดับ 1 ในรอบที่ ${room.round}${speedText}`
+        );
+      } else {
+        const diffText =
+          winnerInfo.timeDeltaMs && winnerInfo.timeDeltaMs > 0
+            ? ` (+${(winnerInfo.timeDeltaMs / 1000).toFixed(2)} วินาที)`
+            : ' (เวลาเดียวกัน)';
+        addSystemMessage(
+          room,
+          `🥈 BINGO! ${player.name} คว้าอันดับ ${winnerInfo.rank} ในรอบที่ ${room.round}${diffText}`
+        );
+      }
+
       broadcastEvent(room, {
         type: 'game:winner',
         payload: {
-          winner: winnerInfo,
+          winner: trueFirst,
+          winners: room.winners,
           players: serializePlayers(room),
         },
       });
@@ -957,7 +1020,9 @@ function handleClientMessage(ws: WebSocket, raw: string): void {
       room.calledNumbers = [];
       room.calledSet = new Set();
       room.currentNumber = null;
+      room.lastBallCalledAt = null;
       room.winner = null;
+      room.winners = [];
 
       for (const p of room.players.values()) {
         if (p.role === 'PLAYER') {

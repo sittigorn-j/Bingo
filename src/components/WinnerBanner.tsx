@@ -1,9 +1,14 @@
-import React from 'react';
-import { Trophy, RotateCcw, Sparkles } from 'lucide-react';
-import { WinnerInfo } from '../types/bingo';
+import React, { useState } from 'react';
+import { Trophy, RotateCcw, Sparkles, Zap, Timer } from 'lucide-react';
+import {
+  WinnerInfo,
+  formatRankMedal,
+  formatRankTitle,
+} from '../types/bingo';
 
 interface WinnerBannerProps {
   winner: WinnerInfo;
+  winners?: WinnerInfo[];
   isMe: boolean;
   isHost: boolean;
   onNewRound: () => void;
@@ -12,30 +17,101 @@ interface WinnerBannerProps {
 
 export const WinnerBanner: React.FC<WinnerBannerProps> = ({
   winner,
+  winners,
   isMe,
   isHost,
   onNewRound,
   onReplayPopup,
 }) => {
+  const list = winners && winners.length > 0 ? winners : [winner];
+  const [activeIdx, setActiveIdx] = useState<number>(0);
+  const currentWinner = list[activeIdx] || winner;
+
   const winningCells = new Set<number>();
-  winner.winningLines.forEach((line) =>
+  currentWinner.winningLines.forEach((line) =>
     line.forEach((idx) => winningCells.add(idx))
   );
-  const markedSet = new Set(winner.markedIndices);
+  const markedSet = new Set(currentWinner.markedIndices);
+
+  const isCurrentMe = isMe && currentWinner.playerId === winner.playerId;
 
   return (
-    <div className="bg-gradient-to-br from-emerald-600 to-teal-700 text-white rounded-3xl p-5 sm:p-6 border border-emerald-500 shadow-sm">
+    <div className="bg-gradient-to-br from-emerald-600 via-emerald-700 to-teal-800 text-white rounded-3xl p-5 sm:p-6 border border-emerald-500 shadow-md">
+      {list.length > 1 && (
+        <div className="mb-4 pb-3 border-b border-white/20">
+          <p className="text-xs font-semibold text-emerald-200 mb-2">
+            ผู้ชนะ BINGO ในรอบนี้ ({list.length} คน เรียงตามความเร็วกด):
+          </p>
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+            {list.map((w, idx) => {
+              const rankNum = w.rank ?? idx + 1;
+              const medal = formatRankMedal(rankNum);
+              const deltaStr =
+                rankNum === 1
+                  ? 'เร็วที่สุด'
+                  : w.timeDeltaMs && w.timeDeltaMs > 0
+                  ? `+${(w.timeDeltaMs / 1000).toFixed(2)}s`
+                  : `อันดับ ${rankNum}`;
+
+              return (
+                <button
+                  key={w.playerId}
+                  type="button"
+                  onClick={() => setActiveIdx(idx)}
+                  className={`min-h-[36px] px-3 py-1 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 border ${
+                    activeIdx === idx
+                      ? 'bg-amber-300 border-amber-200 text-slate-950 shadow-md scale-105'
+                      : 'bg-white/10 hover:bg-white/20 border-white/15 text-white'
+                  }`}
+                >
+                  <span>{medal}</span>
+                  <span className="truncate max-w-[120px]">{w.playerName}</span>
+                  <span
+                    className={`text-[10px] px-1.5 py-0.5 rounded ${
+                      activeIdx === idx
+                        ? 'bg-slate-950/20 text-slate-950 font-extrabold'
+                        : 'bg-white/15 text-emerald-100'
+                    }`}
+                  >
+                    {deltaStr}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div className="flex items-center gap-3.5">
-          <div className="w-12 h-12 rounded-2xl bg-amber-400 text-slate-950 flex items-center justify-center shrink-0">
+          <div className="w-12 h-12 rounded-2xl bg-amber-400 text-slate-950 flex items-center justify-center shrink-0 shadow-sm">
             <Trophy className="w-6 h-6" />
           </div>
           <div>
-            <h2 className="text-xl font-bold leading-tight">
-              {isMe ? 'ยินดีด้วย! คุณชนะ BINGO!' : `${winner.playerName} ชนะ BINGO!`}
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="px-2 py-0.5 rounded-full bg-amber-300 text-slate-950 text-[11px] font-extrabold tabular-nums">
+                {formatRankMedal(currentWinner.rank)} {formatRankTitle(currentWinner.rank)}
+              </span>
+              {currentWinner.reactionTimeMs !== undefined && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/25 text-amber-200 text-[11px] font-semibold tabular-nums">
+                  <Zap className="w-3 h-3 text-amber-300" />
+                  {(currentWinner.reactionTimeMs / 1000).toFixed(2)} วิ
+                </span>
+              )}
+              {currentWinner.rank && currentWinner.rank > 1 && currentWinner.timeDeltaMs !== undefined && currentWinner.timeDeltaMs > 0 && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/15 text-emerald-100 text-[11px] font-medium tabular-nums">
+                  <Timer className="w-3 h-3 text-emerald-300" />
+                  +{(currentWinner.timeDeltaMs / 1000).toFixed(2)} วิ
+                </span>
+              )}
+            </div>
+            <h2 className="text-xl sm:text-2xl font-bold leading-tight mt-1">
+              {isCurrentMe
+                ? `ยินดีด้วย! คุณชนะ BINGO (${formatRankTitle(currentWinner.rank)})`
+                : `${currentWinner.playerName} ชนะ BINGO!`}
             </h2>
             <p className="text-xs sm:text-sm text-emerald-100 mt-0.5 tabular-nums">
-              สุ่มทั้งหมด {winner.calledCount} หมายเลข
+              สุ่มทั้งหมด {currentWinner.calledCount} หมายเลข
             </p>
           </div>
         </div>
@@ -71,7 +147,7 @@ export const WinnerBanner: React.FC<WinnerBannerProps> = ({
       <div className="mt-4 pt-4 border-t border-white/15 flex items-center gap-4">
         <div className="w-36 shrink-0">
           <div className="grid grid-cols-5 gap-1">
-            {winner.board.map((num, idx) => {
+            {currentWinner.board.map((num, idx) => {
               const isWin = winningCells.has(idx);
               const isMarked = markedSet.has(idx) || idx === 12;
               return (
@@ -92,7 +168,7 @@ export const WinnerBanner: React.FC<WinnerBannerProps> = ({
           </div>
         </div>
         <div className="text-xs sm:text-sm text-emerald-100 leading-relaxed">
-          ช่องสีเหลืองทองคือแถวที่ทำบิงโกสำเร็จในกระดานของ {winner.playerName}
+          ช่องสีเหลืองทองคือแถวที่ทำบิงโกสำเร็จในกระดานของ {currentWinner.playerName}
         </div>
       </div>
     </div>

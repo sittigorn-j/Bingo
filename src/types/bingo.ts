@@ -34,6 +34,38 @@ export interface WinnerInfo {
   markedIndices: number[];
   winningLines: number[][];
   calledCount: number;
+  claimedAt?: number;
+  rank?: number;
+  reactionTimeMs?: number;
+  timeDeltaMs?: number;
+}
+
+export function formatRankMedal(rank?: number): string {
+  if (rank === 1) return '🥇';
+  if (rank === 2) return '🥈';
+  if (rank === 3) return '🥉';
+  return '🎖️';
+}
+
+export function formatRankTitle(rank?: number): string {
+  if (rank === 1) return 'อันดับ 1 (เร็วที่สุด)';
+  if (rank === 2) return 'อันดับ 2';
+  if (rank === 3) return 'อันดับ 3';
+  if (rank) return `อันดับ ${rank}`;
+  return 'ผู้ชนะ';
+}
+
+export function formatSpeedBadge(winner: WinnerInfo): string {
+  if (winner.rank === 1 && winner.reactionTimeMs !== undefined) {
+    return `ความเร็ว ${(winner.reactionTimeMs / 1000).toFixed(2)} วินาที`;
+  }
+  if (winner.timeDeltaMs !== undefined && winner.timeDeltaMs > 0) {
+    return `+${(winner.timeDeltaMs / 1000).toFixed(2)} วินาที`;
+  }
+  if (winner.reactionTimeMs !== undefined) {
+    return `ความเร็ว ${(winner.reactionTimeMs / 1000).toFixed(2)} วินาที`;
+  }
+  return '';
 }
 
 export interface RoomSnapshot {
@@ -47,6 +79,7 @@ export interface RoomSnapshot {
   currentNumber: number | null;
   players: PlayerPublic[];
   winner: WinnerInfo | null;
+  winners: WinnerInfo[];
   myRole: ParticipantRole;
   myBoard: number[];
   myMarkedIndices: number[];
@@ -121,11 +154,11 @@ export type ServerEvent =
     }
   | {
       type: 'game:status';
-      payload: { status: GameStatus; winner?: WinnerInfo | null };
+      payload: { status: GameStatus; winner?: WinnerInfo | null; winners?: WinnerInfo[] };
     }
   | {
       type: 'game:winner';
-      payload: { winner: WinnerInfo; players: PlayerPublic[] };
+      payload: { winner: WinnerInfo; winners: WinnerInfo[]; players: PlayerPublic[] };
     }
   | { type: 'chat:message'; payload: { message: ChatMessage } }
   | { type: 'error:toast'; payload: { code: string; message: string } }
