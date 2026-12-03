@@ -1,0 +1,6 @@
+{
+  "name": "Bingo Club — บิงโกออนไลน์แบบเรียลไทม์",
+  "description": "เล่นเกมบิงโกกับเพื่อนหลายคนแบบเรียลไทม์บนมือถือ พร้อมสุ่มตารางตัวเลขอัตโนมัติและแชทกลุ่มในห้อง",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
