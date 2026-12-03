@@ -16,7 +16,7 @@ import {
   WinnerInfo,
   checkCompletedLines,
   getBestLineRemaining,
-} from './src/types/bingo.ts';
+} from './src/types/bingo';
 
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
