@@ -85,6 +85,19 @@ class SoundEffects {
     this.playTone(740, 0.05, 'sine', 0.03, 0);
   }
 
+  playCountdownTick(count: number): void {
+    const freq = count === 1 ? 783.99 : count === 2 ? 659.25 : 523.25;
+    this.playTone(freq, 0.12, 'triangle', 0.11, 0);
+    this.playTone(freq * 1.5, 0.08, 'sine', 0.05, 0.02);
+  }
+
+  playCountdownStart(): void {
+    this.playTone(523.25, 0.14, 'triangle', 0.12, 0);
+    this.playTone(659.25, 0.14, 'triangle', 0.12, 0.07);
+    this.playTone(783.99, 0.18, 'triangle', 0.14, 0.14);
+    this.playTone(1046.5, 0.42, 'triangle', 0.15, 0.22);
+  }
+
   playWin(): void {
     const sequence = [
       { freq: 523.25, dur: 0.18, vol: 0.1, delay: 0 },

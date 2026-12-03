@@ -25,6 +25,7 @@ import { WinnerBanner } from './components/WinnerBanner';
 import { RoomQrModal } from './components/RoomQrModal';
 import { BigScreenView } from './components/BigScreenView';
 import { WinnerPopupModal } from './components/WinnerPopupModal';
+import { GameStartCountdownModal } from './components/GameStartCountdownModal';
 
 type MobileTab = 'board' | 'chat' | 'players';
 
@@ -47,6 +48,8 @@ export default function App() {
     room,
     toast,
     showToast,
+    countdownInfo,
+    clearCountdown,
     autoMark,
     setAutoMark,
     createRoom,
@@ -197,6 +200,18 @@ export default function App() {
     </AnimatePresence>
   );
 
+  const countdownModalNode = (
+    <AnimatePresence>
+      {countdownInfo && (
+        <GameStartCountdownModal
+          key={`countdown-${room.roomCode}-${countdownInfo.round}`}
+          round={countdownInfo.round}
+          onClose={clearCountdown}
+        />
+      )}
+    </AnimatePresence>
+  );
+
   if (isStandaloneDisplay || bigScreenOpen) {
     return (
       <>
@@ -232,6 +247,7 @@ export default function App() {
           onReplayWinnerPopup={() => setDismissedWinnerKey(null)}
         />
         {winnerPopupNode}
+        {countdownModalNode}
         {toast && (
           <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs sm:text-sm font-medium shadow-lg max-w-[90vw] text-center">
             {toast.message}
@@ -513,6 +529,7 @@ export default function App() {
       )}
 
       {winnerPopupNode}
+      {countdownModalNode}
 
       {toast && (
         <div className="fixed bottom-16 lg:bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs sm:text-sm font-medium shadow-lg max-w-[90vw] text-center">

@@ -50,6 +50,10 @@ export function useBingoSocket() {
   const [connecting, setConnecting] = useState<boolean>(true);
   const [room, setRoom] = useState<RoomSnapshot | null>(null);
   const [toast, setToast] = useState<ToastNotice | null>(null);
+  const [countdownInfo, setCountdownInfo] = useState<{
+    round: number;
+    count: number;
+  } | null>(null);
   const [autoMark, setAutoMarkState] = useState<boolean>(() => {
     try {
       return localStorage.getItem('bingo_auto_mark') === '1';
@@ -87,6 +91,10 @@ export function useBingoSocket() {
     } catch {
       // ignore
     }
+  }, []);
+
+  const clearCountdown = useCallback(() => {
+    setCountdownInfo(null);
   }, []);
 
   const showToast = useCallback(
@@ -190,6 +198,9 @@ export function useBingoSocket() {
             };
           }
           setRoom(nextRoom);
+          if (nextRoom.status !== 'PLAYING') {
+            setCountdownInfo(null);
+          }
           try {
             const url = new URL(window.location.href);
             url.searchParams.set('room', nextRoom.roomCode);
@@ -291,6 +302,7 @@ export function useBingoSocket() {
 
         case 'game:winner': {
           soundFx.playWin();
+          setCountdownInfo(null);
           setRoom((prev) =>
             prev
               ? {
@@ -302,6 +314,14 @@ export function useBingoSocket() {
                 }
               : prev
           );
+          break;
+        }
+
+        case 'game:countdown': {
+          setCountdownInfo({
+            round: data.payload.round,
+            count: data.payload.count || 3,
+          });
           break;
         }
 
@@ -443,6 +463,7 @@ export function useBingoSocket() {
   const leaveRoom = useCallback(() => {
     activeSessionRef.current = null;
     send({ type: 'room:leave', payload: {} });
+    setCountdownInfo(null);
     setRoom(null);
     try {
       const url = new URL(window.location.href);
@@ -524,6 +545,8 @@ export function useBingoSocket() {
     room,
     toast,
     showToast,
+    countdownInfo,
+    clearCountdown,
     autoMark,
     setAutoMark,
     createRoom,

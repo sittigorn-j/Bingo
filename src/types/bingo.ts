@@ -160,6 +160,10 @@ export type ServerEvent =
       type: 'game:winner';
       payload: { winner: WinnerInfo; winners: WinnerInfo[]; players: PlayerPublic[] };
     }
+  | {
+      type: 'game:countdown';
+      payload: { round: number; count: number };
+    }
   | { type: 'chat:message'; payload: { message: ChatMessage } }
   | { type: 'error:toast'; payload: { code: string; message: string } }
   | { type: 'pong'; payload: Record<string, never> };
@@ -207,10 +211,10 @@ export const BINGO_COLUMN_THEMES: BingoColumnTheme[] = [
     tileCalled: 'bg-emerald-600 border-emerald-700 text-white',
   },
   {
-    ball: 'bg-indigo-600 text-white border-indigo-200',
-    miniBall: 'bg-indigo-600 text-white border-indigo-700',
-    header: 'bg-indigo-600 text-white',
-    tileCalled: 'bg-indigo-600 border-indigo-700 text-white',
+    ball: 'bg-purple-600 text-white border-purple-200',
+    miniBall: 'bg-purple-600 text-white border-purple-700',
+    header: 'bg-purple-600 text-white',
+    tileCalled: 'bg-purple-600 border-purple-700 text-white',
   },
 ];
 

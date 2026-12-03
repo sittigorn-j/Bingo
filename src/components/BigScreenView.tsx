@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import {
   BINGO_COLUMN_THEMES,
+  BINGO_LETTERS,
   ChatMessage,
   GameStatus,
   PlayerPublic,
@@ -637,32 +638,37 @@ export const BigScreenView: React.FC<BigScreenViewProps> = ({
 
               <div className="space-y-2.5 sm:space-y-3 flex-1 flex flex-col justify-center">
                 {NUMBER_ROWS.map((rowNums, rIdx) => {
+                  const letter = BINGO_LETTERS[rIdx];
                   const rowTheme = BINGO_COLUMN_THEMES[rIdx];
                   return (
-                    <div
-                      key={rIdx}
-                      className="grid grid-cols-5 sm:grid-cols-15 gap-1.5 sm:gap-2"
-                    >
-                      {rowNums.map((num) => {
-                        const isCalled = calledSet.has(num);
-                        const isLatest = num === currentNumber;
-                        return (
-                          <div
-                            key={num}
-                            className={`aspect-square sm:aspect-[1/1.08] rounded-xl font-display tabular-nums text-base sm:text-lg xl:text-xl font-bold flex items-center justify-center border transition-transform ${
-                              isLatest
-                                ? 'bg-white border-amber-400 text-slate-950 ring-4 ring-amber-400 scale-105 shadow-lg'
-                                : isCalled
-                                ? rowTheme.tileCalled
-                                : darkStage
-                                ? 'bg-[#09211A] border-emerald-900/60 text-emerald-100/35'
-                                : 'bg-slate-50 border-slate-200 text-slate-400'
-                            }`}
-                          >
-                            {num}
-                          </div>
-                        );
-                      })}
+                    <div key={rIdx} className="flex items-center gap-2 sm:gap-2.5">
+                      <div
+                        className={`w-9 h-9 sm:w-11 sm:h-11 xl:w-12 xl:h-12 rounded-xl font-display font-extrabold text-base sm:text-lg xl:text-xl flex items-center justify-center shrink-0 shadow-md select-none ${rowTheme.header}`}
+                      >
+                        {letter}
+                      </div>
+                      <div className="grid grid-cols-5 sm:grid-cols-15 gap-1.5 sm:gap-2 flex-1">
+                        {rowNums.map((num) => {
+                          const isCalled = calledSet.has(num);
+                          const isLatest = num === currentNumber;
+                          return (
+                            <div
+                              key={num}
+                              className={`aspect-square sm:aspect-[1/1.08] rounded-xl font-display tabular-nums text-base sm:text-lg xl:text-xl font-bold flex items-center justify-center border transition-transform ${
+                                isLatest
+                                  ? 'bg-white border-amber-400 text-slate-950 ring-4 ring-amber-400 scale-105 shadow-lg'
+                                  : isCalled
+                                  ? rowTheme.tileCalled
+                                  : darkStage
+                                  ? 'bg-[#09211A] border-emerald-900/60 text-emerald-100/35'
+                                  : 'bg-slate-50 border-slate-200 text-slate-400'
+                              }`}
+                            >
+                              {num}
+                            </div>
+                          );
+                        })}
+                      </div>
                     </div>
                   );
                 })}
