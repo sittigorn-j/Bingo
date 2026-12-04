@@ -25,11 +25,10 @@ export const GroupChat: React.FC<GroupChatProps> = ({
   const [isNearBottom, setIsNearBottom] = useState(true);
   const [hasNewBelow, setHasNewBelow] = useState(false);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
-  const listEndRef = useRef<HTMLDivElement | null>(null);
 
   const handleScroll = () => {
     const el = scrollContainerRef.current;
-    if (!el) return;
+    if (!el || el.clientHeight === 0) return;
     const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
     const near = distanceFromBottom < 80;
     setIsNearBottom(near);
@@ -39,8 +38,10 @@ export const GroupChat: React.FC<GroupChatProps> = ({
   };
 
   useEffect(() => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
     if (isNearBottom) {
-      listEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+      el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
       setHasNewBelow(false);
     } else if (messages.length > 0) {
       setHasNewBelow(true);
@@ -48,7 +49,10 @@ export const GroupChat: React.FC<GroupChatProps> = ({
   }, [messages.length, isNearBottom]);
 
   const scrollToBottom = () => {
-    listEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    const el = scrollContainerRef.current;
+    if (el) {
+      el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    }
     setHasNewBelow(false);
     setIsNearBottom(true);
   };
@@ -71,19 +75,19 @@ export const GroupChat: React.FC<GroupChatProps> = ({
   };
 
   return (
-    <div className="flex flex-col h-full min-h-[380px] lg:min-h-[520px] max-h-[640px] bg-white rounded-3xl border border-slate-200 overflow-hidden">
-      <div className="px-4 py-3 border-b border-slate-200/80 flex items-center justify-between">
+    <div className="flex flex-col h-[calc(100dvh-160px)] min-h-[380px] max-h-[520px] lg:h-[520px] bg-white rounded-3xl border border-slate-200 overflow-hidden">
+      <div className="shrink-0 px-4 py-3 border-b border-slate-200/80 flex items-center justify-between bg-white">
         <h2 className="text-sm font-bold text-slate-900">แชทกลุ่มในห้อง</h2>
         <span className="text-xs text-slate-500 tabular-nums">
           {messages.filter((m) => m.type === 'user').length} ข้อความล่าสุด
         </span>
       </div>
 
-      <div className="relative flex-1 min-h-0">
+      <div className="relative flex-1 min-h-0 overflow-hidden">
         <div
           ref={scrollContainerRef}
           onScroll={handleScroll}
-          className="h-full overflow-y-auto p-4 space-y-3 bg-[#FFFDF8]"
+          className="absolute inset-0 overflow-y-auto overscroll-contain p-4 space-y-3 bg-[#FFFDF8]"
         >
           {messages.length === 0 ? (
             <div className="h-full flex items-center justify-center text-xs text-slate-400">
@@ -132,14 +136,13 @@ export const GroupChat: React.FC<GroupChatProps> = ({
               );
             })
           )}
-          <div ref={listEndRef} />
         </div>
 
         {hasNewBelow && (
           <button
             type="button"
             onClick={scrollToBottom}
-            className="absolute bottom-3 left-1/2 -translate-x-1/2 min-h-[36px] px-3 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-md flex items-center gap-1.5 whitespace-nowrap"
+            className="absolute bottom-3 left-1/2 -translate-x-1/2 z-10 min-h-[36px] px-3 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-md flex items-center gap-1.5 whitespace-nowrap"
           >
             <ArrowDown className="w-3.5 h-3.5" />
             <span>ข้อความใหม่</span>
@@ -147,7 +150,7 @@ export const GroupChat: React.FC<GroupChatProps> = ({
         )}
       </div>
 
-      <div className="px-3 pt-2 pb-1.5 border-t border-slate-200/80 bg-white flex items-center gap-1.5 overflow-x-auto">
+      <div className="shrink-0 px-3 pt-2 pb-1.5 border-t border-slate-200/80 bg-white flex items-center gap-1.5 overflow-x-auto">
         {QUICK_REPLIES.map((phrase) => (
           <button
             key={phrase}
@@ -162,7 +165,7 @@ export const GroupChat: React.FC<GroupChatProps> = ({
 
       <form
         onSubmit={handleSubmit}
-        className="p-3 bg-white flex items-center gap-2"
+        className="shrink-0 p-3 bg-white flex items-center gap-2 border-t border-slate-100"
       >
         <input
           type="text"
@@ -170,7 +173,7 @@ export const GroupChat: React.FC<GroupChatProps> = ({
           value={text}
           onChange={(e) => setText(e.target.value)}
           placeholder="พิมพ์ข้อความคุยกับเพื่อน..."
-          className="flex-1 min-h-[44px] px-3.5 rounded-xl border border-slate-200 bg-slate-50 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:bg-white"
+          className="flex-1 min-w-0 min-h-[44px] px-3.5 rounded-xl border border-slate-200 bg-slate-50 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:bg-white"
         />
         <button
           type="submit"

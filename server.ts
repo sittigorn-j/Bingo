@@ -1,7 +1,10 @@
+import 'dotenv/config';
 import express from 'express';
 import http from 'http';
 import path from 'path';
+import fs from 'fs/promises';
 import crypto from 'crypto';
+import { GoogleGenAI } from '@google/genai';
 import { WebSocketServer, WebSocket } from 'ws';
 import {
   ChatMessage,
@@ -23,6 +26,154 @@ const IS_PROD = process.env.NODE_ENV === 'production';
 const PLAYERS_BROADCAST_INTERVAL_MS = 500;
 const CHAT_COOLDOWN_MS = 500;
 const MAX_ROOM_MESSAGES = 80;
+const TTS_CACHE_DIR = path.resolve(process.cwd(), '.tts-cache');
+
+const ttsAi = process.env.GEMINI_API_KEY
+  ? new GoogleGenAI({
+      apiKey: process.env.GEMINI_API_KEY,
+      apiVersion: 'v1beta',
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    })
+  : null;
+
+const ttsMemoryCache = new Map<string, Buffer>();
+const ttsInFlight = new Map<string, Promise<Buffer>>();
+
+async function getOrCreateCachedTts(
+  cacheKey: string,
+  text: string,
+  style: string
+): Promise<Buffer> {
+  const memCached = ttsMemoryCache.get(cacheKey);
+  if (memCached) return memCached;
+
+  const existingFlight = ttsInFlight.get(cacheKey);
+  if (existingFlight) return existingFlight;
+
+  const task = (async (): Promise<Buffer> => {
+    const cacheFile = path.join(TTS_CACHE_DIR, `${cacheKey}.wav`);
+    try {
+      const diskBuf = await fs.readFile(cacheFile);
+      if (diskBuf.length > 44) {
+        ttsMemoryCache.set(cacheKey, diskBuf);
+        return diskBuf;
+      }
+    } catch {
+      // Cache miss on disk
+    }
+
+    if (!ttsAi) {
+      throw new Error('GEMINI_API_KEY_MISSING');
+    }
+
+    const response = await ttsAi.models.generateContent({
+      model: 'gemini-3.8-flash-lite-tts',
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            {
+              text,
+              speechMetadata: { style },
+            },
+          ],
+        },
+      ],
+      config: {
+        responseModalities: ['AUDIO'],
+        speechConfig: {
+          voiceConfig: {
+            prebuiltVoiceConfig: { voiceName: 'Zephyr' },
+          },
+        },
+      },
+    });
+
+    const base64Audio =
+      response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+    if (!base64Audio) {
+      throw new Error('TTS_EMPTY_AUDIO');
+    }
+
+    const wavBuffer = Buffer.from(base64Audio, 'base64');
+    ttsMemoryCache.set(cacheKey, wavBuffer);
+
+    try {
+      await fs.mkdir(TTS_CACHE_DIR, { recursive: true });
+      await fs.writeFile(cacheFile, wavBuffer);
+    } catch (err) {
+      console.warn(`Failed to persist TTS cache for ${cacheKey}:`, err);
+    }
+
+    return wavBuffer;
+  })();
+
+  ttsInFlight.set(cacheKey, task);
+  try {
+    return await task;
+  } finally {
+    ttsInFlight.delete(cacheKey);
+  }
+}
+
+function numberToThaiWords(num: number): string {
+  const digits = [
+    '',
+    'หนึ่ง',
+    'สอง',
+    'สาม',
+    'สี่',
+    'ห้า',
+    'หก',
+    'เจ็ด',
+    'แปด',
+    'เก้า',
+  ];
+  if (num < 10) return digits[num];
+  const tens = Math.floor(num / 10);
+  const ones = num % 10;
+  const tensWord =
+    tens === 1 ? 'สิบ' : tens === 2 ? 'ยี่สิบ' : `${digits[tens]}สิบ`;
+  const onesWord = ones === 0 ? '' : ones === 1 ? 'เอ็ด' : digits[ones];
+  return `${tensWord}${onesWord}`;
+}
+
+async function getOrCreateBallTts(num: number): Promise<Buffer> {
+  return getOrCreateCachedTts(
+    `ball-num-${num}`,
+    numberToThaiWords(num),
+    'Cute, bright, cheerful young Thai child voice clearly and playfully saying only this Thai number, short and crisp'
+  );
+}
+
+async function getOrCreateBingoTts(): Promise<Buffer> {
+  return getOrCreateCachedTts(
+    'bingo-word',
+    'Bingo!',
+    'Cute, bright, cheerful young child voice excitedly shouting "Bingo!" when winning a game, joyful and energetic'
+  );
+}
+
+function prewarmBallTts(num: number | undefined): void {
+  if (!num || !ttsAi) return;
+  const key = `ball-num-${num}`;
+  if (ttsMemoryCache.has(key) || ttsInFlight.has(key)) return;
+  void getOrCreateBallTts(num).catch((err) => {
+    console.warn(`TTS prewarm skipped for ball ${num}:`, err?.message || err);
+  });
+}
+
+function prewarmBingoTts(): void {
+  if (!ttsAi) return;
+  if (ttsMemoryCache.has('bingo-word') || ttsInFlight.has('bingo-word')) return;
+  void getOrCreateBingoTts().catch((err) => {
+    console.warn('TTS prewarm skipped for bingo:', err?.message || err);
+  });
+}
 
 interface PlayerSession {
   id: string;
@@ -384,6 +535,11 @@ function drawNextBall(room: BingoRoom): void {
       status: room.status,
     },
   });
+
+  prewarmBallTts(nextNum);
+  if (room.deck.length > 0) {
+    prewarmBallTts(room.deck[room.deck.length - 1]);
+  }
 
   if (room.deck.length === 0) {
     stopDrawTimer(room);
@@ -845,6 +1001,11 @@ function handleClientMessage(ws: WebSocket, raw: string): void {
           payload: { status: room.status, winner: null, winners: [] },
         });
 
+        if (room.deck.length > 0) {
+          prewarmBallTts(room.deck[room.deck.length - 1]);
+        }
+        prewarmBingoTts();
+
         if (room.startCountdownTimer) {
           clearTimeout(room.startCountdownTimer);
         }
@@ -1130,6 +1291,46 @@ async function startServer() {
       status: room.status,
       winPattern: room.winPattern,
     });
+  });
+
+  app.get('/api/tts/ball/:number', async (req, res) => {
+    const num = Number(req.params.number);
+    if (!Number.isInteger(num) || num < 1 || num > 75) {
+      res.status(400).json({ error: 'Invalid bingo number (must be 1-75)' });
+      return;
+    }
+
+    try {
+      const wavBuffer = await getOrCreateBallTts(num);
+      res.setHeader('Content-Type', 'audio/wav');
+      res.setHeader('Cache-Control', 'public, max-age=86400, immutable');
+      res.send(wavBuffer);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'TTS generation failed';
+      if (msg === 'GEMINI_API_KEY_MISSING') {
+        res.status(503).json({ error: 'Gemini TTS is not configured on this server' });
+        return;
+      }
+      console.error(`Gemini TTS error for ball ${num}:`, err);
+      res.status(502).json({ error: 'Failed to generate TTS audio' });
+    }
+  });
+
+  app.get('/api/tts/bingo', async (_req, res) => {
+    try {
+      const wavBuffer = await getOrCreateBingoTts();
+      res.setHeader('Content-Type', 'audio/wav');
+      res.setHeader('Cache-Control', 'public, max-age=86400, immutable');
+      res.send(wavBuffer);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'TTS generation failed';
+      if (msg === 'GEMINI_API_KEY_MISSING') {
+        res.status(503).json({ error: 'Gemini TTS is not configured on this server' });
+        return;
+      }
+      console.error('Gemini TTS error for bingo:', err);
+      res.status(502).json({ error: 'Failed to generate TTS audio' });
+    }
   });
 
   const server = http.createServer(app);

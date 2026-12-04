@@ -15,7 +15,6 @@ export const GameStartCountdownModal: React.FC<GameStartCountdownModalProps> = (
   const [step, setStep] = useState<number>(3); // 3 -> 2 -> 1 -> 0 (เริ่ม!)
 
   useEffect(() => {
-    // Initial sound for 3
     soundFx.playCountdownTick(3);
 
     const t1 = window.setTimeout(() => {

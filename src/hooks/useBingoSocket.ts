@@ -239,8 +239,8 @@ export function useBingoSocket() {
         }
 
         case 'game:ball_called': {
-          soundFx.playBallCalled();
           const { number, calledNumbers, status } = data.payload;
+          soundFx.playBallAnnouncement(number);
           setRoom((prev) =>
             prev
               ? {
@@ -301,7 +301,11 @@ export function useBingoSocket() {
         }
 
         case 'game:winner': {
-          soundFx.playWin();
+          if (roomRef.current?.status !== 'FINISHED') {
+            soundFx.playBingoWin();
+          } else {
+            soundFx.playWin();
+          }
           setCountdownInfo(null);
           setRoom((prev) =>
             prev
@@ -318,6 +322,7 @@ export function useBingoSocket() {
         }
 
         case 'game:countdown': {
+          soundFx.preloadBingoAnnouncement();
           setCountdownInfo({
             round: data.payload.round,
             count: data.payload.count || 3,
@@ -461,6 +466,7 @@ export function useBingoSocket() {
   );
 
   const leaveRoom = useCallback(() => {
+    soundFx.stopVoice();
     activeSessionRef.current = null;
     send({ type: 'room:leave', payload: {} });
     setCountdownInfo(null);
