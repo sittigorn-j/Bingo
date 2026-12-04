@@ -38,6 +38,8 @@ interface BigScreenViewProps {
   status: GameStatus;
   round: number;
   winPattern: WinPattern;
+  targetWinners: number;
+  hostPlays?: boolean;
   drawIntervalSec: number;
   currentNumber: number | null;
   calledNumbers: number[];
@@ -54,6 +56,7 @@ interface BigScreenViewProps {
   onStartGame: () => void;
   onPauseGame: () => void;
   onDrawNow: () => void;
+  onFinishRound?: () => void;
   onNewRound: () => void;
   onReplayWinnerPopup?: () => void;
 }
@@ -72,6 +75,8 @@ export const BigScreenView: React.FC<BigScreenViewProps> = ({
   status,
   round,
   winPattern,
+  targetWinners,
+  hostPlays = false,
   drawIntervalSec,
   currentNumber,
   calledNumbers,
@@ -88,6 +93,7 @@ export const BigScreenView: React.FC<BigScreenViewProps> = ({
   onStartGame,
   onPauseGame,
   onDrawNow,
+  onFinishRound,
   onNewRound,
   onReplayWinnerPopup,
 }) => {
@@ -154,7 +160,9 @@ export const BigScreenView: React.FC<BigScreenViewProps> = ({
 
   const calledSet = new Set(calledNumbers);
   const recentBalls = [...calledNumbers].reverse().slice(1, 6);
-  const participantPlayers = players.filter((p) => p.role === 'PLAYER');
+  const participantPlayers = players.filter(
+    (p) => p.role === 'PLAYER' || (p.role === 'HOST' && hostPlays)
+  );
   const onlineParticipants = participantPlayers.filter((p) => p.connected).length;
   const oneAwayCount =
     status === 'PLAYING' || status === 'PAUSED'
@@ -229,6 +237,14 @@ export const BigScreenView: React.FC<BigScreenViewProps> = ({
               ผู้เล่น {onlineParticipants}/{participantPlayers.length} คน
               <span aria-hidden="true"> · </span>
               สุ่มแล้ว {calledNumbers.length}/75
+              {targetWinners > 1 && (
+                <>
+                  <span aria-hidden="true"> · </span>
+                  <span className="font-bold text-amber-400">
+                    หาผู้ชนะ {list.length}/{targetWinners} คน
+                  </span>
+                </>
+              )}
             </span>
             {!connected && (
               <span className="text-xs font-semibold text-amber-400">
@@ -320,7 +336,7 @@ export const BigScreenView: React.FC<BigScreenViewProps> = ({
       <main className="flex-1 max-w-[1600px] w-full mx-auto p-4 sm:p-6 lg:p-8 flex flex-col justify-center gap-5">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6 items-stretch">
           <section className="lg:col-span-5 flex flex-col gap-5">
-            {currentWinner ? (
+            {status === 'FINISHED' && currentWinner ? (
               <div
                 className={`rounded-3xl border p-6 sm:p-7 flex-1 flex flex-col justify-between ${
                   darkStage
@@ -332,18 +348,20 @@ export const BigScreenView: React.FC<BigScreenViewProps> = ({
                   {list.length > 1 && (
                     <div className="mb-4 pb-3 border-b border-white/20">
                       <p className="text-xs font-semibold text-amber-300 mb-2">
-                        ผู้ชนะ BINGO ในรอบนี้ ({list.length} คน เรียงตามความเร็ว):
+                        ผู้ชนะ BINGO ในรอบนี้ ({list.length} คน เรียงตามลำดับ):
                       </p>
                       <div className="flex flex-wrap items-center gap-2">
                         {list.map((w, idx) => {
                           const rankNum = w.rank ?? idx + 1;
                           const medal = formatRankMedal(rankNum);
+                          const isSameBall =
+                            w.calledCount === (list[0]?.calledCount ?? w.calledCount);
                           const deltaStr =
                             rankNum === 1
-                              ? 'เร็วที่สุด'
-                              : w.timeDeltaMs && w.timeDeltaMs > 0
+                              ? 'อันดับ 1'
+                              : isSameBall && w.timeDeltaMs && w.timeDeltaMs > 0
                               ? `+${(w.timeDeltaMs / 1000).toFixed(2)}s`
-                              : `อันดับ ${rankNum}`;
+                              : `เลขที่ ${w.calledCount}`;
 
                           return (
                             <button
@@ -465,14 +483,46 @@ export const BigScreenView: React.FC<BigScreenViewProps> = ({
               <div
                 className={`rounded-3xl border p-6 sm:p-8 flex-1 flex flex-col items-center justify-between text-center ${panelBg}`}
               >
-                <div className="w-full flex items-center justify-between gap-2 text-xs sm:text-sm">
-                  <span className={mutedText}>{statusLabel}</span>
+                <div className="w-full flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className={mutedText}>{statusLabel}</span>
+                    {isHost && hostPlays && !isStandaloneDisplay && (
+                      <span
+                        className={`px-2 py-0.5 rounded-lg text-[11px] font-semibold ${
+                          darkStage
+                            ? 'bg-emerald-800/70 text-emerald-200 border border-emerald-600/50'
+                            : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                        }`}
+                      >
+                        กระดานหัวห้อง: อัตโนมัติ
+                      </span>
+                    )}
+                  </div>
                   {oneAwayCount > 0 && (
                     <span className="font-bold text-amber-400 tabular-nums">
                       ใกล้บิงโกแล้ว {oneAwayCount} คน!
                     </span>
                   )}
                 </div>
+
+                {list.length > 0 && (
+                  <div className="w-full mt-3 rounded-2xl bg-amber-400/15 border border-amber-300/40 px-3.5 py-2.5 text-left">
+                    <p className="text-xs font-bold text-amber-300 tabular-nums">
+                      🏆 ได้ผู้ชนะแล้ว {list.length}/{targetWinners} คน — กำลังลุ้นอันดับ {list.length + 1}!
+                    </p>
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                      {list.map((w, idx) => (
+                        <span
+                          key={w.playerId}
+                          className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-black/25 text-white text-xs font-semibold"
+                        >
+                          <span>{formatRankMedal(w.rank ?? idx + 1)}</span>
+                          <span>{w.playerName}</span>
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 <div className="my-6 flex flex-col items-center">
                 {currentNumber !== null ? (
@@ -573,6 +623,16 @@ export const BigScreenView: React.FC<BigScreenViewProps> = ({
                                 <span>ต่อ</span>
                               </>
                             )}
+                          </button>
+                        )}
+                        {isHost && list.length > 0 && onFinishRound && (
+                          <button
+                            type="button"
+                            onClick={onFinishRound}
+                            className="min-h-[52px] px-4 py-3 rounded-2xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-sm font-bold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
+                          >
+                            <Trophy className="w-4 h-4" />
+                            <span>สรุปผล ({list.length})</span>
                           </button>
                         )}
                         <button

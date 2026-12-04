@@ -253,11 +253,18 @@ export function useBingoSocket() {
           );
 
           const currentRoom = roomRef.current;
+          const alreadyWonRound = Boolean(
+            currentRoom?.winners.some((w) => w.playerId === playerId)
+          );
+          const canPlayMyBoard =
+            currentRoom?.myRole === 'PLAYER' ||
+            (currentRoom?.myRole === 'HOST' && currentRoom.hostPlays);
           if (
             autoMarkRef.current &&
             currentRoom &&
             currentRoom.assistNumberFind &&
-            currentRoom.myRole === 'PLAYER'
+            canPlayMyBoard &&
+            !alreadyWonRound
           ) {
             const matchIdx = currentRoom.myBoard.indexOf(number);
             if (
@@ -270,7 +277,7 @@ export function useBingoSocket() {
                   ws.send(
                     JSON.stringify({
                       type: 'board:toggle_mark',
-                      payload: { index: matchIdx },
+                      payload: { index: matchIdx, marked: true },
                     } satisfies ClientEvent)
                   );
                 }
@@ -301,19 +308,43 @@ export function useBingoSocket() {
         }
 
         case 'game:winner': {
-          if (roomRef.current?.status !== 'FINISHED') {
+          const prevRoom = roomRef.current;
+          const nextStatus = data.payload.status ?? 'FINISHED';
+          const nextWinners = data.payload.winners || [data.payload.winner];
+          const nextTarget =
+            data.payload.targetWinners ?? prevRoom?.targetWinners ?? 1;
+
+          if (prevRoom?.status !== 'FINISHED') {
             soundFx.playBingoWin();
           } else {
             soundFx.playWin();
           }
-          setCountdownInfo(null);
+
+          if (nextStatus === 'FINISHED') {
+            setCountdownInfo(null);
+          } else {
+            const prevIds = new Set(
+              (prevRoom?.winners || []).map((w) => w.playerId)
+            );
+            const newest =
+              nextWinners.find((w) => !prevIds.has(w.playerId)) ||
+              nextWinners[nextWinners.length - 1];
+            if (newest) {
+              showToast(
+                `🎉 ${newest.playerName} ได้ BINGO อันดับ ${newest.rank}! (${nextWinners.length}/${nextTarget} คน)`,
+                'success'
+              );
+            }
+          }
+
           setRoom((prev) =>
             prev
               ? {
                   ...prev,
-                  status: 'FINISHED',
+                  status: nextStatus,
                   winner: data.payload.winner,
-                  winners: data.payload.winners || [data.payload.winner],
+                  winners: nextWinners,
+                  targetWinners: nextTarget,
                   players: data.payload.players,
                 }
               : prev
@@ -391,7 +422,9 @@ export function useBingoSocket() {
       playerName: string,
       winPattern: WinPattern,
       drawIntervalSec: number,
-      assistNumberFind: boolean
+      assistNumberFind: boolean,
+      targetWinners = 1,
+      hostPlays = true
     ) => {
       const cleanName = playerName.trim() || 'ผู้เล่น';
       savePlayerName(cleanName);
@@ -402,8 +435,10 @@ export function useBingoSocket() {
             playerId,
             playerName: cleanName,
             winPattern,
+            targetWinners,
             drawIntervalSec,
             assistNumberFind,
+            hostPlays,
           },
         })
       ) {
@@ -494,6 +529,13 @@ export function useBingoSocket() {
     [send]
   );
 
+  const markCell = useCallback(
+    (index: number) => {
+      send({ type: 'board:toggle_mark', payload: { index, marked: true } });
+    },
+    [send]
+  );
+
   const startGame = useCallback(() => {
     send({ type: 'game:start', payload: {} });
   }, [send]);
@@ -510,6 +552,10 @@ export function useBingoSocket() {
     send({ type: 'game:claim_bingo', payload: {} });
   }, [send]);
 
+  const finishRound = useCallback(() => {
+    send({ type: 'game:finish_round', payload: {} });
+  }, [send]);
+
   const newRound = useCallback(() => {
     send({ type: 'game:new_round', payload: {} });
   }, [send]);
@@ -518,11 +564,19 @@ export function useBingoSocket() {
     (
       winPattern?: WinPattern,
       drawIntervalSec?: number,
-      assistNumberFind?: boolean
+      assistNumberFind?: boolean,
+      targetWinners?: number,
+      hostPlays?: boolean
     ) => {
       send({
         type: 'room:update_settings',
-        payload: { winPattern, drawIntervalSec, assistNumberFind },
+        payload: {
+          winPattern,
+          drawIntervalSec,
+          assistNumberFind,
+          targetWinners,
+          hostPlays,
+        },
       });
     },
     [send]
@@ -561,10 +615,12 @@ export function useBingoSocket() {
     leaveRoom,
     shuffleBoard,
     toggleMark,
+    markCell,
     startGame,
     pauseGame,
     drawNow,
     claimBingo,
+    finishRound,
     newRound,
     updateSettings,
     sendChat,

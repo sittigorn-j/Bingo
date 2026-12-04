@@ -14,6 +14,7 @@ import {
   Monitor,
 } from 'lucide-react';
 import { useBingoSocket } from './hooks/useBingoSocket';
+import { checkCompletedLines } from './types/bingo';
 import { soundFx } from './utils/sound';
 import { LandingView } from './components/LandingView';
 import { HostDashboard } from './components/HostDashboard';
@@ -58,10 +59,12 @@ export default function App() {
     leaveRoom,
     shuffleBoard,
     toggleMark,
+    markCell,
     startGame,
     pauseGame,
     drawNow,
     claimBingo,
+    finishRound,
     newRound,
     updateSettings,
     sendChat,
@@ -80,6 +83,70 @@ export default function App() {
     null
   );
   const autoWatchedRef = useRef<boolean>(false);
+  const pendingBigScreenMarksRef = useRef<{
+    round: number;
+    indices: Set<number>;
+  }>({ round: 0, indices: new Set() });
+  const autoClaimedRoundRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!room || !bigScreenOpen || room.myRole !== 'HOST' || !room.hostPlays) {
+      pendingBigScreenMarksRef.current = {
+        round: room?.round ?? 0,
+        indices: new Set(),
+      };
+      return;
+    }
+    if (room.status !== 'PLAYING' && room.status !== 'PAUSED') {
+      return;
+    }
+    if (room.winners.some((w) => w.playerId === playerId)) {
+      return;
+    }
+    if (room.myBoard.length !== 25) {
+      return;
+    }
+
+    if (pendingBigScreenMarksRef.current.round !== room.round) {
+      pendingBigScreenMarksRef.current = {
+        round: room.round,
+        indices: new Set(),
+      };
+    }
+
+    const calledSet = new Set(room.calledNumbers);
+    const markedSet = new Set(room.myMarkedIndices);
+
+    for (let idx = 0; idx < 25; idx++) {
+      if (idx === 12) continue;
+      const num = room.myBoard[idx];
+      if (
+        calledSet.has(num) &&
+        !markedSet.has(idx) &&
+        !pendingBigScreenMarksRef.current.indices.has(idx)
+      ) {
+        pendingBigScreenMarksRef.current.indices.add(idx);
+        markCell(idx);
+      }
+    }
+
+    const completedLines = checkCompletedLines(
+      room.myBoard,
+      room.myMarkedIndices,
+      room.calledNumbers
+    );
+    const readyToClaim =
+      (room.winPattern === 'LINE_1' && completedLines.length >= 1) ||
+      (room.winPattern === 'LINE_2' && completedLines.length >= 2) ||
+      (room.winPattern === 'BLACKOUT' &&
+        room.myMarkedIndices.length === 25 &&
+        room.myBoard.every((n, i) => i === 12 || calledSet.has(n)));
+
+    if (readyToClaim && autoClaimedRoundRef.current !== room.round) {
+      autoClaimedRoundRef.current = room.round;
+      claimBingo();
+    }
+  }, [room, bigScreenOpen, playerId, markCell, claimBingo]);
 
   useEffect(() => {
     if (
@@ -147,6 +214,16 @@ export default function App() {
     }
   };
 
+  const handleOpenBigScreen = () => {
+    setBigScreenOpen(true);
+    if (room?.myRole === 'HOST' && room.hostPlays) {
+      showToast(
+        'เปิดโหมดจอใหญ่: กระดานหัวห้องจะกาเลขและประกาศ BINGO อัตโนมัติ',
+        'info'
+      );
+    }
+  };
+
   const handleLeave = () => {
     setBigScreenOpen(false);
     leaveRoom();
@@ -175,11 +252,15 @@ export default function App() {
 
   const isStandaloneDisplay = room.myRole === 'DISPLAY';
   const isHostView = room.myRole === 'HOST';
-  const winnerKey = room.winner
-    ? `${room.round}:${room.winner.playerId}`
-    : null;
+  const winnerKey =
+    room.status === 'FINISHED' && room.winner
+      ? `${room.round}:${room.winner.playerId}:done`
+      : null;
   const showWinnerPopup = Boolean(
-    room.winner && winnerKey && dismissedWinnerKey !== winnerKey
+    room.status === 'FINISHED' &&
+      room.winner &&
+      winnerKey &&
+      dismissedWinnerKey !== winnerKey
   );
 
   const winnerPopupNode = (
@@ -221,6 +302,8 @@ export default function App() {
           status={room.status}
           round={room.round}
           winPattern={room.winPattern}
+          targetWinners={room.targetWinners}
+          hostPlays={room.hostPlays}
           drawIntervalSec={room.drawIntervalSec}
           currentNumber={room.currentNumber}
           calledNumbers={room.calledNumbers}
@@ -243,6 +326,7 @@ export default function App() {
           onStartGame={startGame}
           onPauseGame={pauseGame}
           onDrawNow={drawNow}
+          onFinishRound={finishRound}
           onNewRound={newRound}
           onReplayWinnerPopup={() => setDismissedWinnerKey(null)}
         />
@@ -257,7 +341,9 @@ export default function App() {
     );
   }
 
-  const participantCount = room.players.filter((p) => p.role === 'PLAYER').length;
+  const participantCount = room.players.filter(
+    (p) => p.role === 'PLAYER' || (p.role === 'HOST' && room.hostPlays)
+  ).length;
   const latestUserMessage = [...room.messages]
     .reverse()
     .find((m) => m.type === 'user');
@@ -284,7 +370,7 @@ export default function App() {
             </button>
             <button
               type="button"
-              onClick={() => setBigScreenOpen(true)}
+              onClick={handleOpenBigScreen}
               className="min-h-[36px] px-2.5 py-1 rounded-lg border border-amber-200 bg-amber-50 hover:bg-amber-100 text-xs font-medium text-amber-900 flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
             >
               <Monitor className="w-3.5 h-3.5 text-amber-600" />
@@ -349,8 +435,11 @@ export default function App() {
               <WinnerBanner
                 winner={room.winner}
                 winners={room.winners}
-                isMe={room.winner.playerId === playerId}
+                status={room.status}
+                targetWinners={room.targetWinners}
+                currentPlayerId={playerId}
                 isHost={isHostView}
+                onFinishRound={finishRound}
                 onNewRound={newRound}
                 onReplayPopup={() => setDismissedWinnerKey(null)}
               />
@@ -366,15 +455,46 @@ export default function App() {
                 calledNumbers={room.calledNumbers}
                 drawIntervalSec={room.drawIntervalSec}
                 winPattern={room.winPattern}
+                targetWinners={room.targetWinners}
                 assistNumberFind={room.assistNumberFind}
+                hostPlays={room.hostPlays}
                 players={room.players}
+                winners={room.winners}
+                hostBoardSlot={
+                  room.hostPlays && room.myBoard.length === 25 ? (
+                    <BingoCard
+                      title="กระดานบิงโกของคุณ (หัวหน้าห้อง)"
+                      board={room.myBoard}
+                      markedIndices={room.myMarkedIndices}
+                      calledNumbers={room.calledNumbers}
+                      currentNumber={room.currentNumber}
+                      status={room.status}
+                      winPattern={room.winPattern}
+                      targetWinners={room.targetWinners}
+                      winnersCount={room.winners.length}
+                      myWinInfo={
+                        room.winners.find((w) => w.playerId === playerId) ||
+                        null
+                      }
+                      assistNumberFind={room.assistNumberFind}
+                      shufflesUsed={room.myShufflesUsed}
+                      maxShuffles={room.maxShuffles}
+                      autoMark={autoMark}
+                      onToggleAutoMark={setAutoMark}
+                      onToggleCell={toggleMark}
+                      onShuffleBoard={shuffleBoard}
+                      onClaimBingo={claimBingo}
+                    />
+                  ) : null
+                }
                 onStartGame={startGame}
                 onPauseGame={pauseGame}
                 onDrawNow={drawNow}
+                onFinishRound={finishRound}
                 onNewRound={newRound}
                 onUpdateSettings={updateSettings}
                 onOpenQr={() => setShowQrModal(true)}
-                onOpenBigScreen={() => setBigScreenOpen(true)}
+                onOpenBigScreen={handleOpenBigScreen}
               />
             ) : (
               <>
@@ -393,6 +513,11 @@ export default function App() {
                   currentNumber={room.currentNumber}
                   status={room.status}
                   winPattern={room.winPattern}
+                  targetWinners={room.targetWinners}
+                  winnersCount={room.winners.length}
+                  myWinInfo={
+                    room.winners.find((w) => w.playerId === playerId) || null
+                  }
                   assistNumberFind={room.assistNumberFind}
                   shufflesUsed={room.myShufflesUsed}
                   maxShuffles={room.maxShuffles}
@@ -446,6 +571,8 @@ export default function App() {
                 players={room.players}
                 currentPlayerId={playerId}
                 status={room.status}
+                winners={room.winners}
+                hostPlays={room.hostPlays}
               />
             </div>
           </div>
@@ -471,7 +598,11 @@ export default function App() {
             <Grid3X3 className="w-5 h-5" />
           )}
           <span className="text-[11px] leading-none">
-            {isHostView ? 'คุมเกมสุ่มเลข' : 'กระดานเกม'}
+            {isHostView
+              ? room.hostPlays
+                ? 'คุมเกม/กระดาน'
+                : 'คุมเกมสุ่มเลข'
+              : 'กระดานเกม'}
           </span>
         </button>
 
@@ -522,7 +653,7 @@ export default function App() {
           onCopyDisplayLink={handleCopyDisplayLink}
           onOpenBigScreen={() => {
             setShowQrModal(false);
-            setBigScreenOpen(true);
+            handleOpenBigScreen();
           }}
           onClose={() => setShowQrModal(false)}
         />

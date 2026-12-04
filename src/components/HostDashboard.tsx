@@ -1,12 +1,14 @@
 import React from 'react';
 import { QRCodeSVG } from 'qrcode.react';
-import { Play, Pause, Dices, RotateCcw, QrCode, Monitor } from 'lucide-react';
+import { Play, Pause, Dices, RotateCcw, QrCode, Monitor, Trophy, Grid3X3 } from 'lucide-react';
 import {
   BINGO_COLUMN_THEMES,
   BINGO_LETTERS,
   GameStatus,
   PlayerPublic,
   WinPattern,
+  WinnerInfo,
+  formatRankMedal,
   getBallTheme,
 } from '../types/bingo';
 
@@ -19,16 +21,23 @@ interface HostDashboardProps {
   calledNumbers: number[];
   drawIntervalSec: number;
   winPattern: WinPattern;
+  targetWinners: number;
   assistNumberFind: boolean;
+  hostPlays: boolean;
   players: PlayerPublic[];
+  winners: WinnerInfo[];
+  hostBoardSlot?: React.ReactNode;
   onStartGame: () => void;
   onPauseGame: () => void;
   onDrawNow: () => void;
+  onFinishRound: () => void;
   onNewRound: () => void;
   onUpdateSettings: (
     winPattern?: WinPattern,
     drawIntervalSec?: number,
-    assistNumberFind?: boolean
+    assistNumberFind?: boolean,
+    targetWinners?: number,
+    hostPlays?: boolean
   ) => void;
   onOpenQr: () => void;
   onOpenBigScreen: () => void;
@@ -43,11 +52,16 @@ export const HostDashboard: React.FC<HostDashboardProps> = ({
   calledNumbers,
   drawIntervalSec,
   winPattern,
+  targetWinners,
   assistNumberFind,
+  hostPlays,
   players,
+  winners,
+  hostBoardSlot,
   onStartGame,
   onPauseGame,
   onDrawNow,
+  onFinishRound,
   onNewRound,
   onUpdateSettings,
   onOpenQr,
@@ -56,7 +70,9 @@ export const HostDashboard: React.FC<HostDashboardProps> = ({
   const calledSet = new Set(calledNumbers);
   const recentBalls = [...calledNumbers].reverse().slice(1, 7);
 
-  const participantPlayers = players.filter((p) => p.role === 'PLAYER');
+  const participantPlayers = players.filter(
+    (p) => p.role === 'PLAYER' || (p.role === 'HOST' && hostPlays)
+  );
   const onlineParticipants = participantPlayers.filter((p) => p.connected).length;
   const oneAwayCount =
     status === 'PLAYING' || status === 'PAUSED'
@@ -79,15 +95,45 @@ export const HostDashboard: React.FC<HostDashboardProps> = ({
               ผู้เข้าร่วม {onlineParticipants}/{participantPlayers.length} คน
               <span aria-hidden="true"> · </span>
               สุ่มแล้ว {calledNumbers.length}/75
+              {targetWinners > 1 && (
+                <>
+                  <span aria-hidden="true"> · </span>
+                  <span className="font-semibold text-emerald-700">
+                    หาผู้ชนะ {winners.length}/{targetWinners} คน
+                  </span>
+                </>
+              )}
             </p>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2">
             {oneAwayCount > 0 && (
               <span className="text-xs sm:text-sm font-semibold text-amber-700 tabular-nums">
                 ใกล้บิงโก {oneAwayCount} คน!
               </span>
             )}
+            <button
+              type="button"
+              role="switch"
+              aria-checked={hostPlays}
+              onClick={() =>
+                onUpdateSettings(
+                  undefined,
+                  undefined,
+                  undefined,
+                  undefined,
+                  !hostPlays
+                )
+              }
+              className={`min-h-[40px] px-3 py-1.5 rounded-xl border text-xs sm:text-sm font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+                hostPlays
+                  ? 'border-emerald-600 bg-emerald-600 text-white hover:bg-emerald-700'
+                  : 'border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700'
+              }`}
+            >
+              <Grid3X3 className="w-4 h-4" />
+              <span>กระดานหัวห้อง: {hostPlays ? 'เปิด' : 'ปิด'}</span>
+            </button>
             <button
               type="button"
               onClick={onOpenBigScreen}
@@ -145,7 +191,7 @@ export const HostDashboard: React.FC<HostDashboardProps> = ({
         <div className="mt-6 pt-5 border-t border-slate-200/80 space-y-4">
           {status === 'LOBBY' && (
             <>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                 <div>
                   <label
                     htmlFor="host-win-pattern"
@@ -169,6 +215,56 @@ export const HostDashboard: React.FC<HostDashboardProps> = ({
 
                 <div>
                   <label
+                    htmlFor="host-target-winners"
+                    className="block text-xs font-medium text-slate-600 mb-1"
+                  >
+                    จำนวนผู้ชนะต่อรอบ
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    <select
+                      id="host-target-winners"
+                      value={targetWinners <= 5 ? targetWinners : 'custom'}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (val === 'custom') {
+                          onUpdateSettings(undefined, undefined, undefined, Math.max(6, targetWinners));
+                        } else {
+                          onUpdateSettings(undefined, undefined, undefined, Number(val));
+                        }
+                      }}
+                      className="flex-1 min-w-0 min-h-[44px] px-3 rounded-xl border border-slate-200 bg-slate-50 text-sm font-medium text-slate-800"
+                    >
+                      <option value={1}>1 คน</option>
+                      <option value={2}>2 คน</option>
+                      <option value={3}>3 คน</option>
+                      <option value={4}>4 คน</option>
+                      <option value={5}>5 คน</option>
+                      <option value="custom">ระบุเอง...</option>
+                    </select>
+                    <input
+                      type="number"
+                      min={1}
+                      max={20}
+                      aria-label="กำหนดจำนวนผู้ชนะเอง"
+                      value={targetWinners}
+                      onChange={(e) => {
+                        const n = Math.floor(Number(e.target.value));
+                        if (Number.isFinite(n)) {
+                          onUpdateSettings(
+                            undefined,
+                            undefined,
+                            undefined,
+                            Math.min(20, Math.max(1, n))
+                          );
+                        }
+                      }}
+                      className="w-16 min-h-[44px] px-2 rounded-xl border border-slate-200 bg-slate-50 text-sm font-bold text-center text-slate-800 tabular-nums"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label
                     htmlFor="host-draw-speed"
                     className="block text-xs font-medium text-slate-600 mb-1"
                   >
@@ -182,10 +278,10 @@ export const HostDashboard: React.FC<HostDashboardProps> = ({
                     }
                     className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 bg-slate-50 text-sm font-medium text-slate-800"
                   >
-                    <option value={0}>หัวห้องกดสุ่มเองทีละเลข</option>
-                    <option value={5}>สุ่มอัตโนมัติทุก 5 วินาที</option>
-                    <option value={8}>สุ่มอัตโนมัติทุก 8 วินาที</option>
-                    <option value={12}>สุ่มอัตโนมัติทุก 12 วินาที</option>
+                    <option value={0}>หัวห้องกดสุ่ม</option>
+                    <option value={5}>สุ่มทุก 5 วิ</option>
+                    <option value={8}>สุ่มทุก 8 วิ</option>
+                    <option value={12}>สุ่มทุก 12 วิ</option>
                   </select>
                 </div>
 
@@ -208,8 +304,8 @@ export const HostDashboard: React.FC<HostDashboardProps> = ({
                     }
                     className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 bg-slate-50 text-sm font-medium text-slate-800"
                   >
-                    <option value="off">ปิด (หาเลขเอง ลุ้นสนุก)</option>
-                    <option value="on">เปิด (มีไฮไลต์ช่วยหา)</option>
+                    <option value="off">ปิด</option>
+                    <option value="on">เปิด</option>
                   </select>
                 </div>
               </div>
@@ -315,6 +411,19 @@ export const HostDashboard: React.FC<HostDashboardProps> = ({
                   <span>{assistNumberFind ? 'เปิด' : 'ปิด (หาเอง)'}</span>
                 </button>
 
+                {winners.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={onFinishRound}
+                    className="min-h-[54px] px-4 py-3 rounded-2xl border border-emerald-600 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
+                  >
+                    <Trophy className="w-4 h-4 text-amber-500" />
+                    <span>
+                      สรุปผลรอบนี้ ({winners.length}/{targetWinners})
+                    </span>
+                  </button>
+                )}
+
                 <button
                   type="button"
                   onClick={onNewRound}
@@ -326,12 +435,82 @@ export const HostDashboard: React.FC<HostDashboardProps> = ({
               </div>
             )}
 
+          {(status === 'PLAYING' || status === 'PAUSED') && (
+            <div className="pt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+              <div className="flex flex-wrap items-center gap-2">
+                <span>จำนวนผู้ชนะรอบนี้:</span>
+                {[1, 2, 3].map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() =>
+                      onUpdateSettings(undefined, undefined, undefined, c)
+                    }
+                    className={`min-h-[32px] px-2.5 py-1 rounded-lg border font-semibold transition-colors ${
+                      targetWinners === c
+                        ? 'border-emerald-600 bg-emerald-600 text-white'
+                        : 'border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700'
+                    }`}
+                  >
+                    {c} คน
+                  </button>
+                ))}
+                <input
+                  type="number"
+                  min={1}
+                  max={20}
+                  aria-label="ปรับจำนวนผู้ชนะระหว่างเล่น"
+                  value={targetWinners}
+                  onChange={(e) => {
+                    const n = Math.floor(Number(e.target.value));
+                    if (Number.isFinite(n)) {
+                      onUpdateSettings(
+                        undefined,
+                        undefined,
+                        undefined,
+                        Math.min(20, Math.max(1, n))
+                      );
+                    }
+                  }}
+                  className="w-14 min-h-[32px] px-1.5 rounded-lg border border-slate-200 bg-slate-50 text-center font-bold text-slate-800 tabular-nums"
+                />
+              </div>
+
+              {winners.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="font-semibold text-emerald-700">
+                    บิงโกแล้ว:
+                  </span>
+                  {winners.map((w) => (
+                    <span
+                      key={w.playerId}
+                      className="px-2 py-0.5 rounded-lg bg-amber-100 border border-amber-300 text-amber-950 font-semibold"
+                    >
+                      {formatRankMedal(w.rank)} {w.playerName}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
           {(status === 'FINISHED' || calledNumbers.length >= 75) && (
             <div className="space-y-3">
               {status !== 'FINISHED' && calledNumbers.length >= 75 && (
-                <p className="text-xs sm:text-sm text-slate-600 text-center">
-                  สุ่มครบทั้ง 75 หมายเลขแล้ว สามารถรอผู้เล่นกด BINGO! หรือกดเริ่มกระดานใหม่ได้ทันที
-                </p>
+                <div className="flex flex-col sm:flex-row items-center justify-center gap-2">
+                  <p className="text-xs sm:text-sm text-slate-600 text-center">
+                    สุ่มครบทั้ง 75 หมายเลขแล้ว สามารถรอผู้เล่นกด BINGO! หรือสรุปผลได้ทันที
+                  </p>
+                  {winners.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={onFinishRound}
+                      className="min-h-[40px] px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold whitespace-nowrap"
+                    >
+                      สรุปผลรอบนี้ ({winners.length} คน)
+                    </button>
+                  )}
+                </div>
               )}
               <button
                 type="button"
@@ -345,6 +524,8 @@ export const HostDashboard: React.FC<HostDashboardProps> = ({
           )}
         </div>
       </section>
+
+      {hostPlays && hostBoardSlot}
 
       <section className="bg-white rounded-3xl border border-slate-200 p-4 sm:p-6">
         <div className="flex items-center justify-between gap-2 mb-4">

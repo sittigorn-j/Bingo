@@ -225,19 +225,21 @@ export const WinnerPopupModal: React.FC<WinnerPopupModalProps> = ({
           {list.length > 1 && (
             <div className="w-full mb-4">
               <p className="text-[11px] sm:text-xs font-semibold text-emerald-200/90 mb-2">
-                ผู้ชนะ BINGO ในรอบนี้ ({list.length} คน เรียงตามความเร็วกด):
+                ผู้ชนะ BINGO ในรอบนี้ ({list.length} คน เรียงตามลำดับ):
               </p>
               <div className="flex flex-wrap items-center justify-center gap-1.5 sm:gap-2">
                 {list.map((w, i) => {
                   const rankNum = w.rank ?? i + 1;
                   const medal = formatRankMedal(rankNum);
                   const isWinnerMe = w.playerId === currentPlayerId;
+                  const isSameBall =
+                    w.calledCount === (list[0]?.calledCount ?? w.calledCount);
                   const deltaStr =
                     rankNum === 1
-                      ? 'เร็วที่สุด'
-                      : w.timeDeltaMs && w.timeDeltaMs > 0
+                      ? 'อันดับ 1'
+                      : isSameBall && w.timeDeltaMs && w.timeDeltaMs > 0
                       ? `+${(w.timeDeltaMs / 1000).toFixed(2)}s`
-                      : `อันดับ ${rankNum}`;
+                      : `เลขที่ ${w.calledCount}`;
 
                   return (
                     <button
@@ -318,12 +320,16 @@ export const WinnerPopupModal: React.FC<WinnerPopupModalProps> = ({
                 ความเร็ว { (currentWinner.reactionTimeMs / 1000).toFixed(2) } วิ
               </span>
             )}
-            {currentWinner.rank && currentWinner.rank > 1 && currentWinner.timeDeltaMs !== undefined && currentWinner.timeDeltaMs > 0 && (
-              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-white/15 border border-white/20 text-emerald-100 font-semibold tabular-nums">
-                <Timer className="w-3.5 h-3.5 text-emerald-300" />
-                ช้ากว่าอันดับ 1 +{ (currentWinner.timeDeltaMs / 1000).toFixed(2) } วิ
-              </span>
-            )}
+            {currentWinner.rank &&
+              currentWinner.rank > 1 &&
+              currentWinner.calledCount === (list[0]?.calledCount ?? currentWinner.calledCount) &&
+              currentWinner.timeDeltaMs !== undefined &&
+              currentWinner.timeDeltaMs > 0 && (
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-white/15 border border-white/20 text-emerald-100 font-semibold tabular-nums">
+                  <Timer className="w-3.5 h-3.5 text-emerald-300" />
+                  ช้ากว่าอันดับ 1 +{(currentWinner.timeDeltaMs / 1000).toFixed(2)} วิ
+                </span>
+              )}
             <span className="text-emerald-100/80 tabular-nums">
               รอบที่ {round} · {patternLabel} · สุ่มทั้งหมด {currentWinner.calledCount} หมายเลข
             </span>

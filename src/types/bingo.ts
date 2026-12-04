@@ -73,8 +73,10 @@ export interface RoomSnapshot {
   status: GameStatus;
   round: number;
   winPattern: WinPattern;
+  targetWinners: number;
   drawIntervalSec: number;
   assistNumberFind: boolean;
+  hostPlays: boolean;
   calledNumbers: number[];
   currentNumber: number | null;
   players: PlayerPublic[];
@@ -95,8 +97,10 @@ export type ClientEvent =
         playerId: string;
         playerName: string;
         winPattern: WinPattern;
+        targetWinners?: number;
         drawIntervalSec: number;
         assistNumberFind: boolean;
+        hostPlays?: boolean;
       };
     }
   | {
@@ -118,16 +122,19 @@ export type ClientEvent =
       type: 'room:update_settings';
       payload: {
         winPattern?: WinPattern;
+        targetWinners?: number;
         drawIntervalSec?: number;
         assistNumberFind?: boolean;
+        hostPlays?: boolean;
       };
     }
   | { type: 'board:shuffle'; payload: Record<string, never> }
-  | { type: 'board:toggle_mark'; payload: { index: number } }
+  | { type: 'board:toggle_mark'; payload: { index: number; marked?: boolean } }
   | { type: 'game:start'; payload: Record<string, never> }
   | { type: 'game:pause'; payload: Record<string, never> }
   | { type: 'game:draw_now'; payload: Record<string, never> }
   | { type: 'game:claim_bingo'; payload: Record<string, never> }
+  | { type: 'game:finish_round'; payload: Record<string, never> }
   | { type: 'game:new_round'; payload: Record<string, never> }
   | { type: 'chat:send'; payload: { text: string } }
   | { type: 'ping'; payload: Record<string, never> };
@@ -158,7 +165,13 @@ export type ServerEvent =
     }
   | {
       type: 'game:winner';
-      payload: { winner: WinnerInfo; winners: WinnerInfo[]; players: PlayerPublic[] };
+      payload: {
+        winner: WinnerInfo;
+        winners: WinnerInfo[];
+        players: PlayerPublic[];
+        status?: GameStatus;
+        targetWinners?: number;
+      };
     }
   | {
       type: 'game:countdown';

@@ -1,11 +1,18 @@
 import React, { useMemo, useState } from 'react';
 import { Crown, Search, Trophy } from 'lucide-react';
-import { GameStatus, PlayerPublic } from '../types/bingo';
+import {
+  GameStatus,
+  PlayerPublic,
+  WinnerInfo,
+  formatRankMedal,
+} from '../types/bingo';
 
 interface PlayersListProps {
   players: PlayerPublic[];
   currentPlayerId: string;
   status: GameStatus;
+  winners?: WinnerInfo[];
+  hostPlays?: boolean;
 }
 
 const PAGE_SIZE = 30;
@@ -14,13 +21,18 @@ export const PlayersList: React.FC<PlayersListProps> = ({
   players,
   currentPlayerId,
   status,
+  winners = [],
+  hostPlays = false,
 }) => {
   const [query, setQuery] = useState('');
   const [visibleLimit, setVisibleLimit] = useState(PAGE_SIZE);
 
   const participantPlayers = useMemo(
-    () => players.filter((p) => p.role === 'PLAYER'),
-    [players]
+    () =>
+      players.filter(
+        (p) => p.role === 'PLAYER' || (p.role === 'HOST' && hostPlays)
+      ),
+    [players, hostPlays]
   );
 
   const onlineCount = useMemo(
@@ -101,8 +113,11 @@ export const PlayersList: React.FC<PlayersListProps> = ({
           {displayedPlayers.map((player) => {
             const isMe = player.id === currentPlayerId;
             const isHostRole = player.role === 'HOST';
+            const canParticipate = !isHostRole || hostPlays;
+            const roundWin = winners.find((w) => w.playerId === player.id);
             const isOneAway =
-              !isHostRole &&
+              canParticipate &&
+              !roundWin &&
               (status === 'PLAYING' || status === 'PAUSED') &&
               player.bestLineRemaining === 1;
 
@@ -137,33 +152,53 @@ export const PlayersList: React.FC<PlayersListProps> = ({
                       )}
                     </div>
                     <div className="text-xs text-slate-500 tabular-nums">
-                      {isHostRole ? 'หัวหน้าห้อง (ผู้สุ่มเลข)' : 'ผู้เข้าร่วม'}
+                      {isHostRole
+                        ? hostPlays
+                          ? 'หัวหน้าห้อง (ร่วมลุ้นด้วย)'
+                          : 'หัวหน้าห้อง (ผู้สุ่มเลข)'
+                        : 'ผู้เข้าร่วม'}
                       <span aria-hidden="true"> · </span>
                       <span>
                         {player.connected ? 'ออนไลน์' : 'หลุดการเชื่อมต่อ'}
                       </span>
-                      {!isHostRole && status !== 'LOBBY' && (
+                      {canParticipate && status !== 'LOBBY' && (
                         <>
                           <span aria-hidden="true"> · </span>
-                          <span
-                            className={
-                              isOneAway ? 'text-amber-700 font-semibold' : ''
-                            }
-                          >
-                            {player.bestLineRemaining === 0
-                              ? 'ครบเงื่อนไขแล้ว'
-                              : `เหลือ ${player.bestLineRemaining} ช่อง`}
-                          </span>
+                          {roundWin ? (
+                            <span className="text-amber-700 font-bold">
+                              {formatRankMedal(roundWin.rank)} บิงโกอันดับ{' '}
+                              {roundWin.rank}
+                            </span>
+                          ) : (
+                            <span
+                              className={
+                                isOneAway ? 'text-amber-700 font-semibold' : ''
+                              }
+                            >
+                              {player.bestLineRemaining === 0
+                                ? 'ครบเงื่อนไขแล้ว'
+                                : `เหลือ ${player.bestLineRemaining} ช่อง`}
+                            </span>
+                          )}
                         </>
                       )}
                     </div>
                   </div>
                 </div>
 
-                {!isHostRole && player.wins > 0 && (
-                  <div className="flex items-center gap-1 text-xs font-semibold text-amber-700 tabular-nums shrink-0">
-                    <Trophy className="w-3.5 h-3.5" />
-                    <span>{player.wins}</span>
+                {canParticipate && (roundWin || player.wins > 0) && (
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {roundWin && (
+                      <span className="px-2 py-0.5 rounded-lg bg-amber-100 border border-amber-300 text-amber-900 text-[11px] font-bold">
+                        {formatRankMedal(roundWin.rank)} #{roundWin.rank}
+                      </span>
+                    )}
+                    {player.wins > 0 && (
+                      <div className="flex items-center gap-1 text-xs font-semibold text-amber-700 tabular-nums">
+                        <Trophy className="w-3.5 h-3.5" />
+                        <span>{player.wins}</span>
+                      </div>
+                    )}
                   </div>
                 )}
               </li>

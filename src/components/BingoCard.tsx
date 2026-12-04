@@ -1,21 +1,27 @@
 import React from 'react';
-import { Check, Shuffle, Sparkles } from 'lucide-react';
+import { Check, Shuffle, Sparkles, Trophy } from 'lucide-react';
 import {
   BINGO_COLUMN_THEMES,
   BINGO_LETTERS,
   GameStatus,
   WinPattern,
+  WinnerInfo,
   checkCompletedLines,
+  formatRankMedal,
   getBestLineRemaining,
 } from '../types/bingo';
 
 interface BingoCardProps {
+  title?: string;
   board: number[];
   markedIndices: number[];
   calledNumbers: number[];
   currentNumber: number | null;
   status: GameStatus;
   winPattern: WinPattern;
+  targetWinners?: number;
+  winnersCount?: number;
+  myWinInfo?: WinnerInfo | null;
   assistNumberFind: boolean;
   shufflesUsed: number;
   maxShuffles: number;
@@ -27,12 +33,16 @@ interface BingoCardProps {
 }
 
 export const BingoCard: React.FC<BingoCardProps> = ({
+  title = 'กระดานบิงโกของคุณ',
   board,
   markedIndices,
   calledNumbers,
   currentNumber,
   status,
   winPattern,
+  targetWinners = 1,
+  winnersCount = 0,
+  myWinInfo = null,
   assistNumberFind,
   shufflesUsed,
   maxShuffles,
@@ -80,16 +90,26 @@ export const BingoCard: React.FC<BingoCardProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
         <div>
           <h2 className="text-base sm:text-lg font-bold text-slate-900">
-            กระดานบิงโกของคุณ
+            {title}
           </h2>
           <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
             {patternLabel} · กาแล้ว {markedIndices.length}/25 ช่อง
-            {status !== 'LOBBY' && remainingToWin > 0 && remainingToWin <= 2 && (
-              <span className="text-amber-700 font-semibold">
+            {targetWinners > 1 && (
+              <span className="text-emerald-700 font-semibold">
                 {' '}
-                · อีก {remainingToWin} ช่องบิงโก!
+                · เป้าหมาย {targetWinners} คน (บิงโกแล้ว {winnersCount}/
+                {targetWinners})
               </span>
             )}
+            {status !== 'LOBBY' &&
+              !myWinInfo &&
+              remainingToWin > 0 &&
+              remainingToWin <= 2 && (
+                <span className="text-amber-700 font-semibold">
+                  {' '}
+                  · อีก {remainingToWin} ช่องบิงโก!
+                </span>
+              )}
           </p>
         </div>
 
@@ -162,7 +182,12 @@ export const BingoCard: React.FC<BingoCardProps> = ({
               <button
                 key={idx}
                 type="button"
-                disabled={isFree || status === 'LOBBY' || status === 'FINISHED'}
+                disabled={
+                  isFree ||
+                  status === 'LOBBY' ||
+                  status === 'FINISHED' ||
+                  Boolean(myWinInfo)
+                }
                 onClick={() => onToggleCell(idx)}
                 aria-label={
                   isFree
@@ -210,21 +235,34 @@ export const BingoCard: React.FC<BingoCardProps> = ({
 
         {(status === 'PLAYING' || status === 'PAUSED') && (
           <div className="mt-5">
-            <button
-              type="button"
-              onClick={onClaimBingo}
-              className={`w-full min-h-[54px] px-6 py-3 rounded-2xl font-display font-extrabold text-lg tracking-wide transition-all flex items-center justify-center gap-2 whitespace-nowrap ${
-                isReadyToClaim
-                  ? 'bg-amber-400 hover:bg-amber-300 text-slate-950 shadow-md active:scale-[0.98]'
-                  : 'bg-slate-100 hover:bg-slate-200 text-slate-600'
-              }`}
-            >
-              <span>
-                {isReadyToClaim
-                  ? 'กดประกาศ BINGO! ตอนนี้'
-                  : 'BINGO! (ยังไม่ครบเงื่อนไข)'}
-              </span>
-            </button>
+            {myWinInfo ? (
+              <div className="w-full min-h-[54px] px-5 py-3 rounded-2xl bg-amber-100 border border-amber-300 text-amber-950 font-bold text-sm sm:text-base flex items-center justify-center gap-2 text-center">
+                <Trophy className="w-5 h-5 text-amber-600 shrink-0" />
+                <span>
+                  {formatRankMedal(myWinInfo.rank)} คุณได้ BINGO อันดับ{' '}
+                  {myWinInfo.rank} แล้ว! กำลังลุ้นอันดับถัดไป ({winnersCount}/
+                  {targetWinners})
+                </span>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={onClaimBingo}
+                className={`w-full min-h-[54px] px-6 py-3 rounded-2xl font-display font-extrabold text-lg tracking-wide transition-all flex items-center justify-center gap-2 whitespace-nowrap ${
+                  isReadyToClaim
+                    ? 'bg-amber-400 hover:bg-amber-300 text-slate-950 shadow-md active:scale-[0.98]'
+                    : 'bg-slate-100 hover:bg-slate-200 text-slate-600'
+                }`}
+              >
+                <span>
+                  {isReadyToClaim
+                    ? winnersCount > 0 && targetWinners > 1
+                      ? `กดประกาศ BINGO! ชิงอันดับ ${winnersCount + 1}`
+                      : 'กดประกาศ BINGO! ตอนนี้'
+                    : 'BINGO! (ยังไม่ครบเงื่อนไข)'}
+                </span>
+              </button>
+            )}
           </div>
         )}
       </div>

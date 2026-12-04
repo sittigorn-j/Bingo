@@ -19,7 +19,8 @@ interface LandingViewProps {
     playerName: string,
     winPattern: WinPattern,
     drawIntervalSec: number,
-    assistNumberFind: boolean
+    assistNumberFind: boolean,
+    targetWinners: number
   ) => void;
   onJoinRoom: (roomCode: string, playerName: string) => void;
   onWatchRoom: (roomCode: string) => void;
@@ -41,6 +42,7 @@ export const LandingView: React.FC<LandingViewProps> = ({
   const [playerName, setPlayerName] = useState<string>(() => getSavedPlayerName());
   const [roomCode, setRoomCode] = useState<string>(initialRoomCode);
   const [winPattern, setWinPattern] = useState<WinPattern>('LINE_1');
+  const [targetWinners, setTargetWinners] = useState<number>(1);
   const [drawIntervalSec, setDrawIntervalSec] = useState<number>(0);
   const [assistNumberFind, setAssistNumberFind] = useState<boolean>(false);
   const [imgError, setImgError] = useState<boolean>(false);
@@ -54,7 +56,13 @@ export const LandingView: React.FC<LandingViewProps> = ({
     }
     const name = playerName.trim() || 'ผู้เล่น';
     if (mode === 'create') {
-      onCreateRoom(name, winPattern, drawIntervalSec, assistNumberFind);
+      onCreateRoom(
+        name,
+        winPattern,
+        drawIntervalSec,
+        assistNumberFind,
+        Math.min(20, Math.max(1, targetWinners))
+      );
     } else {
       onJoinRoom(roomCode, name);
     }
@@ -126,8 +134,8 @@ export const LandingView: React.FC<LandingViewProps> = ({
 
       <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-10">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
-          <section className="lg:col-span-7 flex flex-col justify-between bg-white rounded-3xl border border-amber-200/75 shadow-sm overflow-hidden">
-            <div className="relative aspect-video w-full bg-emerald-600 overflow-hidden">
+          <section className="lg:col-span-7 flex flex-col bg-white rounded-3xl border border-amber-200/75 shadow-sm overflow-hidden">
+            <div className="relative aspect-video lg:aspect-auto lg:flex-1 min-h-[240px] sm:min-h-[320px] w-full bg-emerald-600 overflow-hidden">
               {!imgError ? (
                 <img
                   src="/src/assets/images/bingo_lounge_hero_1796265753214.jpg"
@@ -144,13 +152,18 @@ export const LandingView: React.FC<LandingViewProps> = ({
                   </p>
                 </div>
               )}
-              <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/25 to-transparent flex items-end p-5 sm:p-8">
-                <div className="max-w-xl">
-                  <h1 className="text-2xl sm:text-4xl font-bold text-white leading-tight [text-wrap:balance]">
-                    เล่นบิงโกกับเพื่อนแบบเรียลไทม์ผ่านมือถือทุกเครื่อง
+              <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/35 to-black/10 flex items-end p-5 sm:p-8">
+                <div className="w-full">
+                  <h1 className="text-2xl sm:text-3xl xl:text-[34px] font-bold text-white leading-tight drop-shadow-sm">
+                    เล่นบิงโกกับเพื่อนแบบเรียลไทม์
                   </h1>
-                  <p className="mt-2 text-sm sm:text-base text-white/90">
-                    หัวหน้าห้องเป็นผู้กดสุ่มเลขเพียงคนเดียว ส่วนผู้เข้าร่วมรับกระดาน 5×5 อัตโนมัติพร้อมแชทกลุ่ม
+                  <p className="mt-2.5 text-sm sm:text-base text-white/95 leading-relaxed">
+                    <span className="block">
+                      ผ่านมือถือทุกเครื่อง หัวหน้าห้องเป็นผู้กดสุ่มเลขเพียงคนเดียว
+                    </span>
+                    <span className="block">
+                      ส่วนผู้เข้าร่วมรับกระดาน 5×5 อัตโนมัติ พร้อมแชทกลุ่ม
+                    </span>
                   </p>
                 </div>
               </div>
@@ -158,7 +171,7 @@ export const LandingView: React.FC<LandingViewProps> = ({
 
             <div
               id="how-to-play"
-              className="grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 bg-white"
+              className="grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 border-t border-slate-200 bg-white shrink-0"
             >
               <div className="p-5 flex items-start gap-3">
                 <Grid3X3 className="w-5 h-5 text-blue-600 shrink-0 mt-0.5" />
@@ -336,6 +349,51 @@ export const LandingView: React.FC<LandingViewProps> = ({
                           {opt.label}
                         </button>
                       ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <span className="block text-sm font-medium text-slate-800 mb-2">
+                      จำนวนผู้ชนะบิงโกต่อรอบ
+                    </span>
+                    <div className="grid grid-cols-4 gap-2">
+                      {[1, 2, 3].map((count) => (
+                        <button
+                          key={count}
+                          type="button"
+                          onClick={() => setTargetWinners(count)}
+                          className={`min-h-[44px] px-2 py-2 rounded-xl border text-xs sm:text-sm font-medium transition-colors whitespace-nowrap ${
+                            targetWinners === count
+                              ? 'border-[#059669] bg-[#059669] text-white'
+                              : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                          }`}
+                        >
+                          {count} คน
+                        </button>
+                      ))}
+                      <div className="relative">
+                        <input
+                          type="number"
+                          min={1}
+                          max={20}
+                          aria-label="ระบุจำนวนผู้ชนะเอง"
+                          value={targetWinners}
+                          onChange={(e) => {
+                            const v = Math.floor(Number(e.target.value));
+                            if (Number.isFinite(v)) {
+                              setTargetWinners(Math.min(20, Math.max(1, v)));
+                            }
+                          }}
+                          className={`w-full min-h-[44px] px-2 pr-7 rounded-xl border text-xs sm:text-sm font-semibold text-center tabular-nums focus:outline-none focus:ring-2 focus:ring-[#059669] ${
+                            targetWinners > 3
+                              ? 'border-[#059669] bg-emerald-50 text-emerald-800'
+                              : 'border-slate-200 bg-slate-50 text-slate-800'
+                          }`}
+                        />
+                        <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[11px] text-slate-500">
+                          คน
+                        </span>
+                      </div>
                     </div>
                   </div>
 
