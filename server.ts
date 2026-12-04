@@ -43,74 +43,291 @@ const ttsAi = process.env.GEMINI_API_KEY
 const ttsMemoryCache = new Map<string, Buffer>();
 const ttsInFlight = new Map<string, Promise<Buffer>>();
 
+class TtsRateLimitError extends Error {
+  retryAfterMs: number;
+  constructor(retryAfterMs: number) {
+    super(`TTS_RATE_LIMITED:${retryAfterMs}`);
+    this.retryAfterMs = retryAfterMs;
+  }
+}
+
+interface TtsJob {
+  cacheKey: string;
+  text: string;
+  style: string;
+  priority: 'high' | 'low';
+  resolve: (buf: Buffer) => void;
+  reject: (err: unknown) => void;
+}
+
+const ttsPendingQueue: TtsJob[] = [];
+const ttsQueuedKeys = new Set<string>();
+let ttsWorkerRunning = false;
+let ttsCooldownUntil = 0;
+let lastGeminiCallAt = 0;
+const LOW_PRIORITY_MIN_GAP_MS = 21_500;
+let ttsSleepWake: (() => void) | null = null;
+
+function wakeTtsWorker(): void {
+  if (ttsSleepWake) {
+    const fn = ttsSleepWake;
+    ttsSleepWake = null;
+    fn();
+  }
+}
+
+function sleepInterruptible(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      if (ttsSleepWake === onWake) {
+        ttsSleepWake = null;
+      }
+      resolve();
+    }, ms);
+    const onWake = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    ttsSleepWake = onWake;
+  });
+}
+
+function parseRetryDelayMs(err: unknown): number | null {
+  const msg =
+    err instanceof Error
+      ? err.message
+      : typeof err === 'string'
+        ? err
+        : JSON.stringify(err || '');
+  const isRateLimit =
+    msg.includes('429') ||
+    msg.includes('RESOURCE_EXHAUSTED') ||
+    msg.includes('Quota exceeded') ||
+    msg.includes('rate-limit');
+  if (!isRateLimit) return null;
+
+  const matchRetryIn = msg.match(/Please retry in\s+([\d.]+)s/i);
+  if (matchRetryIn?.[1]) {
+    const sec = Number(matchRetryIn[1]);
+    if (Number.isFinite(sec) && sec > 0) {
+      return Math.min(65_000, Math.max(5_000, Math.ceil((sec + 1.5) * 1000)));
+    }
+  }
+  const matchRetryDelay = msg.match(/"retryDelay"\s*:\s*"(\d+)s"/i);
+  if (matchRetryDelay?.[1]) {
+    const sec = Number(matchRetryDelay[1]);
+    if (Number.isFinite(sec) && sec > 0) {
+      return Math.min(65_000, Math.max(5_000, (sec + 2) * 1000));
+    }
+  }
+  return 22_000;
+}
+
+async function readDiskOrMemoryTts(cacheKey: string): Promise<Buffer | null> {
+  const mem = ttsMemoryCache.get(cacheKey);
+  if (mem) return mem;
+
+  const cacheFile = path.join(TTS_CACHE_DIR, `${cacheKey}.wav`);
+  try {
+    const diskBuf = await fs.readFile(cacheFile);
+    if (diskBuf.length > 44) {
+      ttsMemoryCache.set(cacheKey, diskBuf);
+      return diskBuf;
+    }
+  } catch {
+    // Cache miss on disk
+  }
+  return null;
+}
+
+async function generateAndPersistTts(
+  cacheKey: string,
+  text: string,
+  style: string
+): Promise<Buffer> {
+  const cached = await readDiskOrMemoryTts(cacheKey);
+  if (cached) return cached;
+
+  if (!ttsAi) {
+    throw new Error('GEMINI_API_KEY_MISSING');
+  }
+
+  const response = await ttsAi.models.generateContent({
+    model: 'gemini-3.8-flash-lite-tts',
+    contents: [
+      {
+        role: 'user',
+        parts: [
+          {
+            text,
+            speechMetadata: { style },
+          },
+        ],
+      },
+    ],
+    config: {
+      responseModalities: ['AUDIO'],
+      speechConfig: {
+        voiceConfig: {
+          prebuiltVoiceConfig: { voiceName: 'Zephyr' },
+        },
+      },
+    },
+  });
+
+  const base64Audio =
+    response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+  if (!base64Audio) {
+    throw new Error('TTS_EMPTY_AUDIO');
+  }
+
+  const wavBuffer = Buffer.from(base64Audio, 'base64');
+  ttsMemoryCache.set(cacheKey, wavBuffer);
+
+  try {
+    await fs.mkdir(TTS_CACHE_DIR, { recursive: true });
+    await fs.writeFile(path.join(TTS_CACHE_DIR, `${cacheKey}.wav`), wavBuffer);
+  } catch (err) {
+    console.warn(`Failed to persist TTS cache for ${cacheKey}:`, err);
+  }
+
+  return wavBuffer;
+}
+
+function enqueueLowPriorityRefresh(
+  cacheKey: string,
+  text: string,
+  style: string
+): void {
+  if (!ttsAi || ttsMemoryCache.has(cacheKey) || ttsQueuedKeys.has(cacheKey)) {
+    return;
+  }
+  ttsQueuedKeys.add(cacheKey);
+  ttsPendingQueue.push({
+    cacheKey,
+    text,
+    style,
+    priority: 'low',
+    resolve: () => {},
+    reject: () => {},
+  });
+  void runTtsQueueWorker();
+}
+
+async function runTtsQueueWorker(): Promise<void> {
+  if (ttsWorkerRunning) return;
+  ttsWorkerRunning = true;
+
+  try {
+    while (ttsPendingQueue.length > 0) {
+      const highIdx = ttsPendingQueue.findIndex((j) => j.priority === 'high');
+      const idx = highIdx !== -1 ? highIdx : 0;
+      const job = ttsPendingQueue.splice(idx, 1)[0];
+      ttsQueuedKeys.delete(job.cacheKey);
+
+      const alreadyCached = await readDiskOrMemoryTts(job.cacheKey);
+      if (alreadyCached) {
+        job.resolve(alreadyCached);
+        continue;
+      }
+
+      const now = Date.now();
+      if (now < ttsCooldownUntil) {
+        const waitMs = ttsCooldownUntil - now;
+        if (job.priority === 'high') {
+          enqueueLowPriorityRefresh(job.cacheKey, job.text, job.style);
+          job.reject(new TtsRateLimitError(waitMs));
+          continue;
+        }
+        await sleepInterruptible(waitMs);
+        if (ttsPendingQueue.some((j) => j.priority === 'high')) {
+          if (!ttsQueuedKeys.has(job.cacheKey)) {
+            ttsQueuedKeys.add(job.cacheKey);
+            ttsPendingQueue.push(job);
+          }
+          continue;
+        }
+      }
+
+      if (job.priority === 'low') {
+        const sinceLastCall = Date.now() - lastGeminiCallAt;
+        if (sinceLastCall < LOW_PRIORITY_MIN_GAP_MS) {
+          await sleepInterruptible(LOW_PRIORITY_MIN_GAP_MS - sinceLastCall);
+          if (ttsPendingQueue.some((j) => j.priority === 'high')) {
+            if (!ttsQueuedKeys.has(job.cacheKey)) {
+              ttsQueuedKeys.add(job.cacheKey);
+              ttsPendingQueue.push(job);
+            }
+            continue;
+          }
+        }
+      }
+
+      lastGeminiCallAt = Date.now();
+      try {
+        const buf = await generateAndPersistTts(
+          job.cacheKey,
+          job.text,
+          job.style
+        );
+        job.resolve(buf);
+      } catch (err) {
+        const retryMs = parseRetryDelayMs(err);
+        if (retryMs !== null) {
+          ttsCooldownUntil = Math.max(ttsCooldownUntil, Date.now() + retryMs);
+          lastGeminiCallAt = Date.now();
+          enqueueLowPriorityRefresh(job.cacheKey, job.text, job.style);
+          if (job.priority === 'high') {
+            job.reject(new TtsRateLimitError(retryMs));
+          } else {
+            job.reject(err);
+          }
+        } else {
+          job.reject(err);
+        }
+      }
+    }
+  } finally {
+    ttsWorkerRunning = false;
+    if (ttsPendingQueue.length > 0) {
+      void runTtsQueueWorker();
+    }
+  }
+}
+
 async function getOrCreateCachedTts(
   cacheKey: string,
   text: string,
   style: string
 ): Promise<Buffer> {
-  const memCached = ttsMemoryCache.get(cacheKey);
-  if (memCached) return memCached;
+  const cached = await readDiskOrMemoryTts(cacheKey);
+  if (cached) return cached;
 
   const existingFlight = ttsInFlight.get(cacheKey);
   if (existingFlight) return existingFlight;
 
-  const task = (async (): Promise<Buffer> => {
-    const cacheFile = path.join(TTS_CACHE_DIR, `${cacheKey}.wav`);
-    try {
-      const diskBuf = await fs.readFile(cacheFile);
-      if (diskBuf.length > 44) {
-        ttsMemoryCache.set(cacheKey, diskBuf);
-        return diskBuf;
-      }
-    } catch {
-      // Cache miss on disk
-    }
+  if (!ttsAi) {
+    throw new Error('GEMINI_API_KEY_MISSING');
+  }
 
-    if (!ttsAi) {
-      throw new Error('GEMINI_API_KEY_MISSING');
-    }
+  const now = Date.now();
+  if (now < ttsCooldownUntil) {
+    enqueueLowPriorityRefresh(cacheKey, text, style);
+    throw new TtsRateLimitError(ttsCooldownUntil - now);
+  }
 
-    const response = await ttsAi.models.generateContent({
-      model: 'gemini-3.8-flash-lite-tts',
-      contents: [
-        {
-          role: 'user',
-          parts: [
-            {
-              text,
-              speechMetadata: { style },
-            },
-          ],
-        },
-      ],
-      config: {
-        responseModalities: ['AUDIO'],
-        speechConfig: {
-          voiceConfig: {
-            prebuiltVoiceConfig: { voiceName: 'Zephyr' },
-          },
-        },
-      },
+  const task = new Promise<Buffer>((resolve, reject) => {
+    ttsPendingQueue.push({
+      cacheKey,
+      text,
+      style,
+      priority: 'high',
+      resolve,
+      reject,
     });
-
-    const base64Audio =
-      response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
-    if (!base64Audio) {
-      throw new Error('TTS_EMPTY_AUDIO');
-    }
-
-    const wavBuffer = Buffer.from(base64Audio, 'base64');
-    ttsMemoryCache.set(cacheKey, wavBuffer);
-
-    try {
-      await fs.mkdir(TTS_CACHE_DIR, { recursive: true });
-      await fs.writeFile(cacheFile, wavBuffer);
-    } catch (err) {
-      console.warn(`Failed to persist TTS cache for ${cacheKey}:`, err);
-    }
-
-    return wavBuffer;
-  })();
+    wakeTtsWorker();
+    void runTtsQueueWorker();
+  });
 
   ttsInFlight.set(cacheKey, task);
   try {
@@ -142,37 +359,55 @@ function numberToThaiWords(num: number): string {
   return `${tensWord}${onesWord}`;
 }
 
+const BALL_TTS_STYLE =
+  'Cute, bright, cheerful young Thai child voice clearly and playfully saying only this Thai number, short and crisp';
+const BINGO_TTS_TEXT = 'Bingo!';
+const BINGO_TTS_STYLE =
+  'Cute, bright, cheerful young child voice excitedly shouting "Bingo!" when winning a game, joyful and energetic';
+
 async function getOrCreateBallTts(num: number): Promise<Buffer> {
   return getOrCreateCachedTts(
     `ball-num-${num}`,
     numberToThaiWords(num),
-    'Cute, bright, cheerful young Thai child voice clearly and playfully saying only this Thai number, short and crisp'
+    BALL_TTS_STYLE
   );
 }
 
 async function getOrCreateBingoTts(): Promise<Buffer> {
-  return getOrCreateCachedTts(
-    'bingo-word',
-    'Bingo!',
-    'Cute, bright, cheerful young child voice excitedly shouting "Bingo!" when winning a game, joyful and energetic'
-  );
+  return getOrCreateCachedTts('bingo-word', BINGO_TTS_TEXT, BINGO_TTS_STYLE);
 }
 
 function prewarmBallTts(num: number | undefined): void {
   if (!num || !ttsAi) return;
   const key = `ball-num-${num}`;
-  if (ttsMemoryCache.has(key) || ttsInFlight.has(key)) return;
-  void getOrCreateBallTts(num).catch((err) => {
-    console.warn(`TTS prewarm skipped for ball ${num}:`, err?.message || err);
-  });
+  enqueueLowPriorityRefresh(key, numberToThaiWords(num), BALL_TTS_STYLE);
 }
 
 function prewarmBingoTts(): void {
   if (!ttsAi) return;
-  if (ttsMemoryCache.has('bingo-word') || ttsInFlight.has('bingo-word')) return;
-  void getOrCreateBingoTts().catch((err) => {
-    console.warn('TTS prewarm skipped for bingo:', err?.message || err);
-  });
+  enqueueLowPriorityRefresh('bingo-word', BINGO_TTS_TEXT, BINGO_TTS_STYLE);
+}
+
+async function startBackgroundTtsWarmup(): Promise<void> {
+  if (!ttsAi) return;
+  const keys: Array<{ key: string; text: string; style: string }> = [
+    { key: 'bingo-word', text: BINGO_TTS_TEXT, style: BINGO_TTS_STYLE },
+    ...Array.from({ length: 75 }, (_, i) => {
+      const n = i + 1;
+      return {
+        key: `ball-num-${n}`,
+        text: numberToThaiWords(n),
+        style: BALL_TTS_STYLE,
+      };
+    }),
+  ];
+
+  for (const item of keys) {
+    const cached = await readDiskOrMemoryTts(item.key);
+    if (!cached) {
+      enqueueLowPriorityRefresh(item.key, item.text, item.style);
+    }
+  }
 }
 
 interface PlayerSession {
@@ -1306,6 +1541,17 @@ async function startServer() {
       res.setHeader('Cache-Control', 'public, max-age=86400, immutable');
       res.send(wavBuffer);
     } catch (err) {
+      if (err instanceof TtsRateLimitError) {
+        res.setHeader(
+          'Retry-After',
+          String(Math.max(1, Math.ceil(err.retryAfterMs / 1000)))
+        );
+        res.status(429).json({
+          error: 'Gemini TTS rate limited',
+          retryAfterMs: err.retryAfterMs,
+        });
+        return;
+      }
       const msg = err instanceof Error ? err.message : 'TTS generation failed';
       if (msg === 'GEMINI_API_KEY_MISSING') {
         res.status(503).json({ error: 'Gemini TTS is not configured on this server' });
@@ -1323,6 +1569,17 @@ async function startServer() {
       res.setHeader('Cache-Control', 'public, max-age=86400, immutable');
       res.send(wavBuffer);
     } catch (err) {
+      if (err instanceof TtsRateLimitError) {
+        res.setHeader(
+          'Retry-After',
+          String(Math.max(1, Math.ceil(err.retryAfterMs / 1000)))
+        );
+        res.status(429).json({
+          error: 'Gemini TTS rate limited',
+          retryAfterMs: err.retryAfterMs,
+        });
+        return;
+      }
       const msg = err instanceof Error ? err.message : 'TTS generation failed';
       if (msg === 'GEMINI_API_KEY_MISSING') {
         res.status(503).json({ error: 'Gemini TTS is not configured on this server' });
@@ -1392,6 +1649,7 @@ async function startServer() {
 
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`Bingo Club server running on http://0.0.0.0:${PORT}`);
+    void startBackgroundTtsWarmup();
   });
 }
 

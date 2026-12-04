@@ -2,10 +2,13 @@ class SoundEffects {
   private ctx: AudioContext | null = null;
   private muted = false;
   private voiceEnabled = true;
+  private ttsRawBufferCache = new Map<string, ArrayBuffer>();
+  private ttsDecodedCache = new Map<string, AudioBuffer>();
   private ttsBlobUrlCache = new Map<string, string>();
-  private ttsFetchInFlight = new Map<string, Promise<string | null>>();
-  private ttsBackoffUntil = 0;
-  private currentVoiceAudio: HTMLAudioElement | null = null;
+  private ttsFetchInFlight = new Map<string, Promise<ArrayBuffer | null>>();
+  private ttsMissingKeyUntil = 0;
+  private currentSource: AudioBufferSourceNode | null = null;
+  private reusableAudio: HTMLAudioElement | null = null;
   private announceTimer: number | null = null;
   private announceSeq = 0;
 
@@ -86,50 +89,79 @@ class SoundEffects {
       window.clearTimeout(this.announceTimer);
       this.announceTimer = null;
     }
-    if (this.currentVoiceAudio) {
+    if (this.currentSource) {
       try {
-        this.currentVoiceAudio.pause();
-        this.currentVoiceAudio.currentTime = 0;
+        this.currentSource.stop();
+        this.currentSource.disconnect();
+      } catch {
+        // ignore stop errors on already-ended source
+      }
+      this.currentSource = null;
+    }
+    if (this.reusableAudio) {
+      try {
+        this.reusableAudio.pause();
+        this.reusableAudio.currentTime = 0;
       } catch {
         // ignore audio reset error
       }
-      this.currentVoiceAudio = null;
+    }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore speechSynthesis cancel errors
+      }
     }
   }
 
-  private async fetchVoiceUrl(
+  private async fetchVoiceBuffer(
     cacheKey: string,
-    endpoint: string
-  ): Promise<string | null> {
-    const cached = this.ttsBlobUrlCache.get(cacheKey);
+    endpoint: string,
+    timeoutMs = 3500
+  ): Promise<ArrayBuffer | null> {
+    const cached = this.ttsRawBufferCache.get(cacheKey);
     if (cached) return cached;
 
     const existing = this.ttsFetchInFlight.get(cacheKey);
     if (existing) return existing;
 
-    if (Date.now() < this.ttsBackoffUntil) {
+    if (Date.now() < this.ttsMissingKeyUntil) {
       return null;
     }
 
-    const task = (async (): Promise<string | null> => {
+    const task = (async (): Promise<ArrayBuffer | null> => {
+      const controller =
+        typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer =
+        controller && typeof window !== 'undefined'
+          ? window.setTimeout(() => controller.abort(), timeoutMs)
+          : null;
+
       try {
-        const res = await fetch(endpoint, { method: 'GET' });
+        const res = await fetch(endpoint, {
+          method: 'GET',
+          signal: controller?.signal,
+        });
         if (res.status === 503) {
-          this.ttsBackoffUntil = Date.now() + 60_000;
+          this.ttsMissingKeyUntil = Date.now() + 60_000;
           return null;
         }
         if (!res.ok) {
           return null;
         }
-        const blob = await res.blob();
-        if (!blob || blob.size <= 44) {
+        const buf = await res.arrayBuffer();
+        if (!buf || buf.byteLength <= 44) {
           return null;
         }
-        const url = URL.createObjectURL(blob);
-        this.ttsBlobUrlCache.set(cacheKey, url);
-        return url;
+        this.ttsRawBufferCache.set(cacheKey, buf);
+        return buf;
       } catch {
         return null;
+      } finally {
+        if (timer !== null && typeof window !== 'undefined') {
+          window.clearTimeout(timer);
+        }
       }
     })();
 
@@ -141,46 +173,169 @@ class SoundEffects {
     }
   }
 
-  private playVoice(cacheKey: string, endpoint: string, delayMs = 180): void {
+  private speakFallback(text: string, lang: 'th-TH' | 'en-US'): void {
+    if (
+      this.muted ||
+      !this.voiceEnabled ||
+      typeof window === 'undefined' ||
+      !('speechSynthesis' in window)
+    ) {
+      return;
+    }
+
+    try {
+      const synth = window.speechSynthesis;
+      synth.cancel();
+      const utter = new SpeechSynthesisUtterance(text);
+      utter.lang = lang;
+      utter.pitch = 1.25;
+      utter.rate = 1.05;
+      utter.volume = 0.95;
+
+      const voices = synth.getVoices();
+      const langPrefix = lang.split('-')[0].toLowerCase();
+      const matchedVoice =
+        voices.find((v) => v.lang.toLowerCase() === lang.toLowerCase()) ||
+        voices.find((v) => v.lang.toLowerCase().startsWith(langPrefix));
+      if (matchedVoice) {
+        utter.voice = matchedVoice;
+      }
+
+      synth.speak(utter);
+    } catch {
+      // ignore fallback speech failure
+    }
+  }
+
+  private async playBufferViaAudioContext(
+    cacheKey: string,
+    rawBuf: ArrayBuffer,
+    seq: number
+  ): Promise<boolean> {
+    const ctx = this.getContext();
+    if (!ctx) return false;
+
+    try {
+      let decoded = this.ttsDecodedCache.get(cacheKey);
+      if (!decoded) {
+        decoded = await ctx.decodeAudioData(rawBuf.slice(0));
+        this.ttsDecodedCache.set(cacheKey, decoded);
+      }
+
+      if (seq !== this.announceSeq || this.muted || !this.voiceEnabled) {
+        return true;
+      }
+
+      if (ctx.state === 'suspended') {
+        await ctx.resume().catch(() => {});
+      }
+
+      const source = ctx.createBufferSource();
+      source.buffer = decoded;
+      const gain = ctx.createGain();
+      gain.gain.value = 0.95;
+      source.connect(gain);
+      gain.connect(ctx.destination);
+
+      this.currentSource = source;
+      source.onended = () => {
+        if (this.currentSource === source) {
+          this.currentSource = null;
+        }
+      };
+      source.start(0);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private async playBufferViaElement(
+    cacheKey: string,
+    rawBuf: ArrayBuffer,
+    seq: number
+  ): Promise<boolean> {
+    if (seq !== this.announceSeq || this.muted || !this.voiceEnabled) {
+      return true;
+    }
+
+    try {
+      let url = this.ttsBlobUrlCache.get(cacheKey);
+      if (!url) {
+        const blob = new Blob([rawBuf], { type: 'audio/wav' });
+        url = URL.createObjectURL(blob);
+        this.ttsBlobUrlCache.set(cacheKey, url);
+      }
+      if (!this.reusableAudio) {
+        this.reusableAudio = new Audio();
+      }
+      this.reusableAudio.pause();
+      this.reusableAudio.src = url;
+      this.reusableAudio.currentTime = 0;
+      this.reusableAudio.volume = 0.95;
+      await this.reusableAudio.play();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private playVoiceOrFallback(
+    cacheKey: string,
+    endpoint: string,
+    fallbackText: string,
+    fallbackLang: 'th-TH' | 'en-US',
+    minDelayMs = 180
+  ): void {
     if (this.muted || !this.voiceEnabled || typeof window === 'undefined') {
       return;
     }
 
     this.stopVoice();
     const seq = this.announceSeq;
-    const urlPromise = this.fetchVoiceUrl(cacheKey, endpoint);
+    const startedAt = Date.now();
 
-    this.announceTimer = window.setTimeout(() => {
-      this.announceTimer = null;
-      void urlPromise.then((url) => {
-        if (
-          !url ||
-          seq !== this.announceSeq ||
-          this.muted ||
-          !this.voiceEnabled
-        ) {
+    void this.fetchVoiceBuffer(cacheKey, endpoint).then((rawBuf) => {
+      if (seq !== this.announceSeq || this.muted || !this.voiceEnabled) {
+        return;
+      }
+
+      const elapsed = Date.now() - startedAt;
+      const remainingDelay = Math.max(0, minDelayMs - elapsed);
+
+      const triggerPlayback = () => {
+        if (seq !== this.announceSeq || this.muted || !this.voiceEnabled) {
           return;
         }
-        const audio = new Audio(url);
-        audio.volume = 0.95;
-        this.currentVoiceAudio = audio;
-        audio.onended = () => {
-          if (this.currentVoiceAudio === audio) {
-            this.currentVoiceAudio = null;
+
+        if (!rawBuf) {
+          this.speakFallback(fallbackText, fallbackLang);
+          return;
+        }
+
+        void this.playBufferViaAudioContext(cacheKey, rawBuf, seq).then(
+          (played) => {
+            if (played) return;
+            void this.playBufferViaElement(cacheKey, rawBuf, seq).then(
+              (playedEl) => {
+                if (!playedEl) {
+                  this.speakFallback(fallbackText, fallbackLang);
+                }
+              }
+            );
           }
-        };
-        audio.onerror = () => {
-          if (this.currentVoiceAudio === audio) {
-            this.currentVoiceAudio = null;
-          }
-        };
-        audio.play().catch(() => {
-          if (this.currentVoiceAudio === audio) {
-            this.currentVoiceAudio = null;
-          }
-        });
-      });
-    }, delayMs);
+        );
+      };
+
+      if (remainingDelay > 0) {
+        this.announceTimer = window.setTimeout(() => {
+          this.announceTimer = null;
+          triggerPlayback();
+        }, remainingDelay);
+      } else {
+        triggerPlayback();
+      }
+    });
   }
 
   private playTone(
@@ -221,19 +376,31 @@ class SoundEffects {
     if (!Number.isInteger(num) || num < 1 || num > 75) {
       return;
     }
-    this.playVoice(`ball-num-${num}`, `/api/tts/ball/${num}`, 180);
+    this.playVoiceOrFallback(
+      `ball-num-${num}`,
+      `/api/tts/ball/${num}`,
+      String(num),
+      'th-TH',
+      180
+    );
   }
 
   preloadBingoAnnouncement(): void {
     if (this.muted || !this.voiceEnabled || typeof window === 'undefined') {
       return;
     }
-    void this.fetchVoiceUrl('bingo-word', '/api/tts/bingo');
+    void this.fetchVoiceBuffer('bingo-word', '/api/tts/bingo', 5000);
   }
 
   playBingoWin(): void {
     this.playWin();
-    this.playVoice('bingo-word', '/api/tts/bingo', 180);
+    this.playVoiceOrFallback(
+      'bingo-word',
+      '/api/tts/bingo',
+      'Bingo!',
+      'en-US',
+      180
+    );
   }
 
   playDaub(): void {
