@@ -51,6 +51,8 @@ export default function App() {
     showToast,
     countdownInfo,
     clearCountdown,
+    intermediatePopup,
+    clearIntermediatePopup,
     autoMark,
     setAutoMark,
     createRoom,
@@ -256,16 +258,19 @@ export default function App() {
     room.status === 'FINISHED' && room.winner
       ? `${room.round}:${room.winner.playerId}:done`
       : null;
-  const showWinnerPopup = Boolean(
+  const showFinishedPopup = Boolean(
     room.status === 'FINISHED' &&
       room.winner &&
       winnerKey &&
       dismissedWinnerKey !== winnerKey
   );
+  const showIntermediatePopup = Boolean(
+    room.status !== 'FINISHED' && intermediatePopup
+  );
 
   const winnerPopupNode = (
     <AnimatePresence>
-      {showWinnerPopup && room.winner && (
+      {showFinishedPopup && room.winner ? (
         <WinnerPopupModal
           key={winnerKey}
           winner={room.winner}
@@ -274,10 +279,31 @@ export default function App() {
           winPattern={room.winPattern}
           currentPlayerId={playerId}
           isHost={isHostView}
+          isRoundFinished={true}
+          targetWinners={room.targetWinners}
           onNewRound={newRound}
           onClose={() => setDismissedWinnerKey(winnerKey)}
         />
-      )}
+      ) : showIntermediatePopup && intermediatePopup ? (
+        <WinnerPopupModal
+          key={intermediatePopup.key}
+          winner={intermediatePopup.winner}
+          winners={intermediatePopup.winners}
+          focusPlayerId={intermediatePopup.focusPlayerId}
+          round={intermediatePopup.round}
+          winPattern={intermediatePopup.winPattern}
+          currentPlayerId={playerId}
+          isHost={isHostView}
+          isRoundFinished={false}
+          targetWinners={intermediatePopup.targetWinners}
+          autoCloseSec={Math.max(
+            1,
+            Math.round(intermediatePopup.autoCloseMs / 1000)
+          )}
+          onNewRound={newRound}
+          onClose={clearIntermediatePopup}
+        />
+      ) : null}
     </AnimatePresence>
   );
 

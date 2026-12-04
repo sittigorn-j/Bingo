@@ -162,7 +162,7 @@ export const BingoCard: React.FC<BingoCardProps> = ({
           {BINGO_LETTERS.map((letter, colIdx) => (
             <div
               key={letter}
-              className={`h-10 sm:h-11 rounded-xl font-display font-extrabold text-lg sm:text-xl flex items-center justify-center tracking-wide select-none shadow-sm ${BINGO_COLUMN_THEMES[colIdx].header}`}
+              className={`h-10 sm:h-11 rounded-xl flex items-center justify-center font-display font-extrabold text-lg sm:text-xl select-none shadow-sm ${BINGO_COLUMN_THEMES[colIdx].header}`}
             >
               {letter}
             </div>
@@ -196,21 +196,21 @@ export const BingoCard: React.FC<BingoCardProps> = ({
                 }
                 className={`relative aspect-square min-h-[48px] rounded-xl sm:rounded-2xl border flex flex-col items-center justify-center transition-transform duration-150 select-none ${
                   isFree
-                    ? 'bg-amber-50 border-amber-300 text-amber-700 cursor-default'
+                    ? 'bg-orange-100 border-orange-300 text-orange-800 cursor-default shadow-sm'
                     : isWinningCell
-                    ? 'bg-amber-400 border-amber-500 text-slate-950 shadow-sm scale-[1.02]'
+                    ? 'bg-amber-400 border-yellow-200 text-slate-950 ring-4 ring-amber-300 shadow-lg scale-[1.03]'
                     : isMarked
-                    ? 'bg-rose-600 border-rose-700 text-white shadow-sm active:scale-95'
+                    ? 'bg-rose-600 border-rose-700 text-white shadow-md active:scale-95'
                     : assistNumberFind && isCurrentBall
-                    ? 'bg-amber-100 border-amber-500 ring-2 ring-amber-400 text-slate-950 active:scale-95'
+                    ? 'bg-white border-amber-400 text-slate-950 ring-4 ring-amber-400 shadow-md active:scale-95'
                     : assistNumberFind && isCalledUnmarked
-                    ? 'bg-emerald-50 border-emerald-400 text-emerald-950 active:scale-95'
-                    : 'bg-white border-slate-200 text-slate-900 hover:bg-amber-50/50 active:scale-95'
+                    ? 'bg-white border-emerald-500 text-slate-950 ring-2 ring-emerald-500 shadow-sm active:scale-95'
+                    : 'bg-white border-slate-200 text-slate-950 hover:bg-slate-50 active:scale-95'
                 }`}
               >
                 {isFree ? (
                   <>
-                    <Sparkles className="w-4 h-4 sm:w-5 sm:h-5 text-amber-600" />
+                    <Sparkles className="w-4 h-4 sm:w-5 sm:h-5 text-orange-500" />
                     <span className="text-[10px] sm:text-xs font-bold tracking-wider mt-0.5">
                       FREE
                     </span>

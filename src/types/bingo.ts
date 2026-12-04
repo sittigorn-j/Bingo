@@ -168,6 +168,8 @@ export type ServerEvent =
       payload: {
         winner: WinnerInfo;
         winners: WinnerInfo[];
+        latestWinner?: WinnerInfo;
+        autoCloseMs?: number;
         players: PlayerPublic[];
         status?: GameStatus;
         targetWinners?: number;
@@ -196,6 +198,7 @@ export interface BingoColumnTheme {
   miniBall: string;
   header: string;
   tileCalled: string;
+  boardTileUnmarked: string;
 }
 
 export const BINGO_COLUMN_THEMES: BingoColumnTheme[] = [
@@ -204,30 +207,35 @@ export const BINGO_COLUMN_THEMES: BingoColumnTheme[] = [
     miniBall: 'bg-blue-600 text-white border-blue-700',
     header: 'bg-blue-600 text-white',
     tileCalled: 'bg-blue-600 border-blue-700 text-white',
+    boardTileUnmarked: 'bg-blue-50/90 border-blue-300 text-blue-950 hover:bg-blue-100',
   },
   {
-    ball: 'bg-rose-600 text-white border-rose-200',
-    miniBall: 'bg-rose-600 text-white border-rose-700',
-    header: 'bg-rose-600 text-white',
-    tileCalled: 'bg-rose-600 border-rose-700 text-white',
+    ball: 'bg-orange-500 text-white border-orange-200',
+    miniBall: 'bg-orange-500 text-white border-orange-600',
+    header: 'bg-orange-500 text-white',
+    tileCalled: 'bg-orange-500 border-orange-600 text-white',
+    boardTileUnmarked: 'bg-orange-50/90 border-orange-300 text-orange-950 hover:bg-orange-100',
   },
   {
     ball: 'bg-amber-400 text-slate-950 border-amber-200',
     miniBall: 'bg-amber-400 text-slate-950 border-amber-500',
     header: 'bg-amber-400 text-slate-950',
     tileCalled: 'bg-amber-400 border-amber-500 text-slate-950',
+    boardTileUnmarked: 'bg-amber-50/90 border-amber-300 text-amber-950 hover:bg-amber-100',
   },
   {
     ball: 'bg-emerald-600 text-white border-emerald-200',
     miniBall: 'bg-emerald-600 text-white border-emerald-700',
     header: 'bg-emerald-600 text-white',
     tileCalled: 'bg-emerald-600 border-emerald-700 text-white',
+    boardTileUnmarked: 'bg-emerald-50/90 border-emerald-300 text-emerald-950 hover:bg-emerald-100',
   },
   {
     ball: 'bg-purple-600 text-white border-purple-200',
     miniBall: 'bg-purple-600 text-white border-purple-700',
     header: 'bg-purple-600 text-white',
     tileCalled: 'bg-purple-600 border-purple-700 text-white',
+    boardTileUnmarked: 'bg-purple-50/90 border-purple-300 text-purple-950 hover:bg-purple-100',
   },
 ];
 

@@ -456,6 +456,7 @@ interface BingoRoom {
   playersDirty: boolean;
   lastBallCalledAt: number | null;
   startCountdownTimer: NodeJS.Timeout | null;
+  intermediatePopupTimer: NodeJS.Timeout | null;
 }
 
 interface AliveWebSocket extends WebSocket {
@@ -492,18 +493,14 @@ function shuffleArray<T>(arr: T[]): T[] {
 }
 
 function generateBingoBoard(): number[] {
-  const columns: number[][] = [];
-  for (let col = 0; col < 5; col++) {
-    const start = col * 15 + 1;
-    const pool = Array.from({ length: 15 }, (_, idx) => start + idx);
-    columns.push(shuffleArray(pool).slice(0, 5));
-  }
-
+  const pool = shuffleArray(Array.from({ length: 75 }, (_, idx) => idx + 1));
   const board = new Array<number>(25);
-  for (let row = 0; row < 5; row++) {
-    for (let col = 0; col < 5; col++) {
-      const idx = row * 5 + col;
-      board[idx] = idx === 12 ? 0 : columns[col][row];
+  let cursor = 0;
+  for (let idx = 0; idx < 25; idx++) {
+    if (idx === 12) {
+      board[idx] = 0;
+    } else {
+      board[idx] = pool[cursor++];
     }
   }
   return board;
@@ -714,8 +711,16 @@ function stopDrawTimer(room: BingoRoom): void {
   }
 }
 
+function clearIntermediatePopupTimer(room: BingoRoom): void {
+  if (room.intermediatePopupTimer) {
+    clearTimeout(room.intermediatePopupTimer);
+    room.intermediatePopupTimer = null;
+  }
+}
+
 function clearRoomTimers(room: BingoRoom): void {
   stopDrawTimer(room);
+  clearIntermediatePopupTimer(room);
   if (room.startCountdownTimer) {
     clearTimeout(room.startCountdownTimer);
     room.startCountdownTimer = null;
@@ -749,6 +754,7 @@ function scheduleCleanupIfEmpty(room: BingoRoom): void {
   }
 
   stopDrawTimer(room);
+  clearIntermediatePopupTimer(room);
   if (room.status === 'PLAYING') {
     room.status = 'PAUSED';
   }
@@ -858,6 +864,7 @@ function handleDisconnect(ws: WebSocket): void {
 
   if (player.isHost && room.status === 'PLAYING') {
     stopDrawTimer(room);
+    clearIntermediatePopupTimer(room);
     room.status = 'PAUSED';
     broadcastEvent(room, {
       type: 'game:status',
@@ -999,6 +1006,7 @@ function handleClientMessage(ws: WebSocket, raw: string): void {
       playersDirty: false,
       lastBallCalledAt: null,
       startCountdownTimer: null,
+      intermediatePopupTimer: null,
     };
 
     rooms.set(code, room);
@@ -1162,6 +1170,7 @@ function handleClientMessage(ws: WebSocket, raw: string): void {
             );
             if (room.winners.length >= room.targetWinners && room.winner) {
               stopDrawTimer(room);
+              clearIntermediatePopupTimer(room);
               room.status = 'FINISHED';
               addSystemMessage(
                 room,
@@ -1370,6 +1379,7 @@ function handleClientMessage(ws: WebSocket, raw: string): void {
       if (room.status === 'PLAYING') {
         room.status = 'PAUSED';
         stopDrawTimer(room);
+        clearIntermediatePopupTimer(room);
         if (room.startCountdownTimer) {
           clearTimeout(room.startCountdownTimer);
           room.startCountdownTimer = null;
@@ -1379,6 +1389,7 @@ function handleClientMessage(ws: WebSocket, raw: string): void {
           payload: { status: room.status, winner: null, winners: room.winners },
         });
       } else if (room.status === 'PAUSED') {
+        clearIntermediatePopupTimer(room);
         room.status = 'PLAYING';
         broadcastEvent(room, {
           type: 'game:status',
@@ -1392,6 +1403,7 @@ function handleClientMessage(ws: WebSocket, raw: string): void {
     case 'game:draw_now': {
       if (!player.isHost || player.role !== 'HOST') return;
       if (room.status !== 'PLAYING' && room.status !== 'PAUSED') return;
+      clearIntermediatePopupTimer(room);
       if (room.startCountdownTimer) {
         clearTimeout(room.startCountdownTimer);
         room.startCountdownTimer = null;
@@ -1511,9 +1523,12 @@ function handleClientMessage(ws: WebSocket, raw: string): void {
       const reachedTarget = room.winners.length >= room.targetWinners;
       const shouldFinish = room.status === 'FINISHED' || reachedTarget;
 
+      clearIntermediatePopupTimer(room);
       if (shouldFinish) {
         stopDrawTimer(room);
         room.status = 'FINISHED';
+      } else {
+        stopDrawTimer(room);
       }
 
       if (!shouldFinish) {
@@ -1555,16 +1570,33 @@ function handleClientMessage(ws: WebSocket, raw: string): void {
         );
       }
 
+      const INTERMEDIATE_POPUP_MS = 5000;
       broadcastEvent(room, {
         type: 'game:winner',
         payload: {
           winner: trueFirst,
           winners: room.winners,
+          latestWinner: winnerInfo,
+          autoCloseMs: shouldFinish ? undefined : INTERMEDIATE_POPUP_MS,
           players: serializePlayers(room),
           status: room.status,
           targetWinners: room.targetWinners,
         },
       });
+
+      if (!shouldFinish && room.deck.length > 0) {
+        room.intermediatePopupTimer = setTimeout(() => {
+          room.intermediatePopupTimer = null;
+          if (
+            room.status === 'PLAYING' &&
+            room.winners.length < room.targetWinners &&
+            room.deck.length > 0
+          ) {
+            drawNextBall(room);
+            startDrawTimer(room);
+          }
+        }, INTERMEDIATE_POPUP_MS);
+      }
       break;
     }
 
@@ -1574,6 +1606,7 @@ function handleClientMessage(ws: WebSocket, raw: string): void {
         return;
       }
       stopDrawTimer(room);
+      clearIntermediatePopupTimer(room);
       room.status = 'FINISHED';
       addSystemMessage(
         room,
@@ -1595,6 +1628,7 @@ function handleClientMessage(ws: WebSocket, raw: string): void {
     case 'game:new_round': {
       if (!player.isHost || player.role !== 'HOST') return;
       stopDrawTimer(room);
+      clearIntermediatePopupTimer(room);
       if (room.startCountdownTimer) {
         clearTimeout(room.startCountdownTimer);
         room.startCountdownTimer = null;

@@ -4,6 +4,7 @@ import {
   RoomSnapshot,
   ServerEvent,
   WinPattern,
+  WinnerInfo,
 } from '../types/bingo';
 import { soundFx } from '../utils/sound';
 
@@ -44,6 +45,17 @@ export interface ToastNotice {
   variant: 'error' | 'info' | 'success';
 }
 
+export interface IntermediateWinnerPopup {
+  key: string;
+  winner: WinnerInfo;
+  winners: WinnerInfo[];
+  focusPlayerId: string;
+  round: number;
+  targetWinners: number;
+  winPattern: WinPattern;
+  autoCloseMs: number;
+}
+
 export function useBingoSocket() {
   const [playerId] = useState<string>(() => getOrCreatePlayerId());
   const [connected, setConnected] = useState<boolean>(false);
@@ -54,6 +66,8 @@ export function useBingoSocket() {
     round: number;
     count: number;
   } | null>(null);
+  const [intermediatePopup, setIntermediatePopup] =
+    useState<IntermediateWinnerPopup | null>(null);
   const [autoMark, setAutoMarkState] = useState<boolean>(() => {
     try {
       return localStorage.getItem('bingo_auto_mark') === '1';
@@ -96,6 +110,20 @@ export function useBingoSocket() {
   const clearCountdown = useCallback(() => {
     setCountdownInfo(null);
   }, []);
+
+  const clearIntermediatePopup = useCallback(() => {
+    setIntermediatePopup(null);
+  }, []);
+
+  useEffect(() => {
+    if (!intermediatePopup) return;
+    const timer = window.setTimeout(() => {
+      setIntermediatePopup((prev) =>
+        prev?.key === intermediatePopup.key ? null : prev
+      );
+    }, intermediatePopup.autoCloseMs);
+    return () => window.clearTimeout(timer);
+  }, [intermediatePopup]);
 
   const showToast = useCallback(
     (message: string, variant: ToastNotice['variant'] = 'info') => {
@@ -201,6 +229,9 @@ export function useBingoSocket() {
           if (nextRoom.status !== 'PLAYING') {
             setCountdownInfo(null);
           }
+          if (nextRoom.status === 'LOBBY' || nextRoom.status === 'FINISHED') {
+            setIntermediatePopup(null);
+          }
           try {
             const url = new URL(window.location.href);
             url.searchParams.set('room', nextRoom.roomCode);
@@ -240,6 +271,7 @@ export function useBingoSocket() {
 
         case 'game:ball_called': {
           const { number, calledNumbers, status } = data.payload;
+          setIntermediatePopup(null);
           soundFx.playBallAnnouncement(number);
           setRoom((prev) =>
             prev
@@ -288,6 +320,12 @@ export function useBingoSocket() {
         }
 
         case 'game:status': {
+          if (
+            data.payload.status === 'FINISHED' ||
+            data.payload.status === 'LOBBY'
+          ) {
+            setIntermediatePopup(null);
+          }
           setRoom((prev) =>
             prev
               ? {
@@ -322,18 +360,26 @@ export function useBingoSocket() {
 
           if (nextStatus === 'FINISHED') {
             setCountdownInfo(null);
+            setIntermediatePopup(null);
           } else {
             const prevIds = new Set(
               (prevRoom?.winners || []).map((w) => w.playerId)
             );
             const newest =
+              data.payload.latestWinner ||
               nextWinners.find((w) => !prevIds.has(w.playerId)) ||
               nextWinners[nextWinners.length - 1];
-            if (newest) {
-              showToast(
-                `🎉 ${newest.playerName} ได้ BINGO อันดับ ${newest.rank}! (${nextWinners.length}/${nextTarget} คน)`,
-                'success'
-              );
+            if (newest && prevRoom) {
+              setIntermediatePopup({
+                key: `${prevRoom.round}:${nextWinners.length}:${newest.playerId}:${Date.now()}`,
+                winner: data.payload.winner,
+                winners: nextWinners,
+                focusPlayerId: newest.playerId,
+                round: prevRoom.round,
+                targetWinners: nextTarget,
+                winPattern: prevRoom.winPattern,
+                autoCloseMs: data.payload.autoCloseMs ?? 5000,
+              });
             }
           }
 
@@ -505,6 +551,7 @@ export function useBingoSocket() {
     activeSessionRef.current = null;
     send({ type: 'room:leave', payload: {} });
     setCountdownInfo(null);
+    setIntermediatePopup(null);
     setRoom(null);
     try {
       const url = new URL(window.location.href);
@@ -607,6 +654,8 @@ export function useBingoSocket() {
     showToast,
     countdownInfo,
     clearCountdown,
+    intermediatePopup,
+    clearIntermediatePopup,
     autoMark,
     setAutoMark,
     createRoom,

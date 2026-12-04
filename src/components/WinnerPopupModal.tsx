@@ -11,10 +11,14 @@ import {
 interface WinnerPopupModalProps {
   winner: WinnerInfo;
   winners?: WinnerInfo[];
+  focusPlayerId?: string;
   round: number;
   winPattern: WinPattern;
   currentPlayerId: string;
   isHost: boolean;
+  isRoundFinished?: boolean;
+  targetWinners?: number;
+  autoCloseSec?: number | null;
   onNewRound: () => void;
   onClose: () => void;
 }
@@ -44,10 +48,14 @@ const CONFETTI_COLORS = [
 export const WinnerPopupModal: React.FC<WinnerPopupModalProps> = ({
   winner,
   winners,
+  focusPlayerId,
   round,
   winPattern,
   currentPlayerId,
   isHost,
+  isRoundFinished = true,
+  targetWinners = 1,
+  autoCloseSec = null,
   onNewRound,
   onClose,
 }) => {
@@ -55,11 +63,27 @@ export const WinnerPopupModal: React.FC<WinnerPopupModalProps> = ({
 
   const list = winners && winners.length > 0 ? winners : [winner];
   const [activeIdx, setActiveIdx] = React.useState<number>(() => {
+    if (focusPlayerId) {
+      const fIdx = list.findIndex((w) => w.playerId === focusPlayerId);
+      if (fIdx !== -1) return fIdx;
+    }
     const meIdx = list.findIndex((w) => w.playerId === currentPlayerId);
     return meIdx !== -1 ? meIdx : 0;
   });
+  const [secondsLeft, setSecondsLeft] = React.useState<number>(
+    () => autoCloseSec ?? 0
+  );
   const currentWinner = list[activeIdx] || winner;
   const isMe = currentWinner.playerId === currentPlayerId;
+
+  useEffect(() => {
+    if (!autoCloseSec || autoCloseSec <= 0) return;
+    setSecondsLeft(autoCloseSec);
+    const interval = window.setInterval(() => {
+      setSecondsLeft((prev) => (prev > 1 ? prev - 1 : 0));
+    }, 1000);
+    return () => window.clearInterval(interval);
+  }, [autoCloseSec]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -374,7 +398,18 @@ export const WinnerPopupModal: React.FC<WinnerPopupModalProps> = ({
           </motion.div>
 
           <div className="mt-6 w-full flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
-            {isHost ? (
+            {!isRoundFinished ? (
+              <button
+                type="button"
+                onClick={onClose}
+                className="w-full min-h-[50px] px-5 py-3 rounded-2xl bg-gradient-to-r from-amber-300 via-amber-400 to-amber-300 hover:from-amber-200 hover:to-amber-300 text-slate-950 text-sm sm:text-base font-extrabold flex items-center justify-center gap-2 transition-colors whitespace-nowrap tabular-nums"
+              >
+                <span>
+                  ได้ผู้ชนะ {list.length}/{targetWinners} คน · สุ่มเลขถัดไปใน{' '}
+                  {Math.max(1, secondsLeft)} วิ
+                </span>
+              </button>
+            ) : isHost ? (
               <>
                 <button
                   type="button"
@@ -406,6 +441,18 @@ export const WinnerPopupModal: React.FC<WinnerPopupModalProps> = ({
             )}
           </div>
         </div>
+
+        {autoCloseSec && autoCloseSec > 0 && (
+          <div className="h-1.5 w-full bg-black/30 overflow-hidden">
+            <motion.div
+              initial={{ scaleX: 1 }}
+              animate={{ scaleX: 0 }}
+              transition={{ duration: autoCloseSec, ease: 'linear' }}
+              style={{ transformOrigin: 'left center' }}
+              className="h-full w-full bg-amber-300"
+            />
+          </div>
+        )}
       </motion.div>
     </div>
   );
