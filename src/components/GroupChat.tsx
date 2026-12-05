@@ -22,48 +22,166 @@ export const GroupChat: React.FC<GroupChatProps> = ({
   onSendMessage,
 }) => {
   const [text, setText] = useState('');
-  const [isNearBottom, setIsNearBottom] = useState(true);
   const [hasNewBelow, setHasNewBelow] = useState(false);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const isNearBottomRef = useRef(true);
+  const lastMessageIdRef = useRef<string | null>(null);
+  const isProgrammaticScrollRef = useRef(false);
+  const programmaticTimerRef = useRef<number | null>(null);
+  const lastScrollTopRef = useRef(0);
+  const wasVisibleRef = useRef(false);
+
+  const performScrollToBottom = (smooth: boolean) => {
+    const el = scrollContainerRef.current;
+    if (!el || el.clientHeight === 0) return;
+
+    isNearBottomRef.current = true;
+    setHasNewBelow(false);
+
+    if (!smooth) {
+      isProgrammaticScrollRef.current = false;
+      if (programmaticTimerRef.current !== null) {
+        window.clearTimeout(programmaticTimerRef.current);
+        programmaticTimerRef.current = null;
+      }
+      el.scrollTop = el.scrollHeight;
+      lastScrollTopRef.current = el.scrollTop;
+      return;
+    }
+
+    isProgrammaticScrollRef.current = true;
+    if (programmaticTimerRef.current !== null) {
+      window.clearTimeout(programmaticTimerRef.current);
+    }
+    programmaticTimerRef.current = window.setTimeout(() => {
+      isProgrammaticScrollRef.current = false;
+      programmaticTimerRef.current = null;
+    }, 650);
+
+    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+  };
 
   const handleScroll = () => {
     const el = scrollContainerRef.current;
     if (!el || el.clientHeight === 0) return;
-    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+
+    const currentTop = el.scrollTop;
+    const prevTop = lastScrollTopRef.current;
+    lastScrollTopRef.current = currentTop;
+
+    const distanceFromBottom = el.scrollHeight - currentTop - el.clientHeight;
     const near = distanceFromBottom < 80;
-    setIsNearBottom(near);
+
+    if (isProgrammaticScrollRef.current) {
+      if (near) {
+        isProgrammaticScrollRef.current = false;
+        if (programmaticTimerRef.current !== null) {
+          window.clearTimeout(programmaticTimerRef.current);
+          programmaticTimerRef.current = null;
+        }
+        isNearBottomRef.current = true;
+        setHasNewBelow(false);
+      } else if (currentTop < prevTop - 4) {
+        isProgrammaticScrollRef.current = false;
+        if (programmaticTimerRef.current !== null) {
+          window.clearTimeout(programmaticTimerRef.current);
+          programmaticTimerRef.current = null;
+        }
+        isNearBottomRef.current = false;
+      }
+      return;
+    }
+
+    isNearBottomRef.current = near;
     if (near) {
       setHasNewBelow(false);
     }
   };
 
+  const latestMsg = messages.length > 0 ? messages[messages.length - 1] : null;
+  const latestMsgId = latestMsg?.id ?? null;
+  const latestMsgIsFromMe =
+    latestMsg?.type === 'user' && latestMsg.playerId === currentPlayerId;
+
+  useEffect(() => {
+    if (!latestMsgId) {
+      lastMessageIdRef.current = null;
+      setHasNewBelow(false);
+      return;
+    }
+
+    const isFirstLoad = lastMessageIdRef.current === null;
+    const hasChanged = latestMsgId !== lastMessageIdRef.current;
+    lastMessageIdRef.current = latestMsgId;
+
+    if (!hasChanged) return;
+
+    const el = scrollContainerRef.current;
+    if (!el) return;
+
+    if (el.clientHeight === 0) {
+      if (latestMsgIsFromMe) {
+        isNearBottomRef.current = true;
+      } else if (!isNearBottomRef.current) {
+        setHasNewBelow(true);
+      }
+      return;
+    }
+
+    if (isFirstLoad || latestMsgIsFromMe || isNearBottomRef.current) {
+      const frame = requestAnimationFrame(() => {
+        performScrollToBottom(!isFirstLoad);
+      });
+      return () => cancelAnimationFrame(frame);
+    } else {
+      setHasNewBelow(true);
+    }
+  }, [latestMsgId, latestMsgIsFromMe]);
+
   useEffect(() => {
     const el = scrollContainerRef.current;
     if (!el) return;
-    if (isNearBottom) {
-      el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
-      setHasNewBelow(false);
-    } else if (messages.length > 0) {
-      setHasNewBelow(true);
-    }
-  }, [messages.length, isNearBottom]);
+
+    const syncOnResize = () => {
+      if (el.clientHeight === 0) {
+        wasVisibleRef.current = false;
+        return;
+      }
+      wasVisibleRef.current = true;
+      if (isNearBottomRef.current) {
+        performScrollToBottom(false);
+      }
+    };
+
+    syncOnResize();
+
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(syncOnResize);
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (programmaticTimerRef.current !== null) {
+        window.clearTimeout(programmaticTimerRef.current);
+      }
+    };
+  }, []);
 
   const scrollToBottom = () => {
-    const el = scrollContainerRef.current;
-    if (el) {
-      el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
-    }
-    setHasNewBelow(false);
-    setIsNearBottom(true);
+    performScrollToBottom(true);
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = text.trim();
     if (!trimmed) return;
+    isNearBottomRef.current = true;
     onSendMessage(trimmed);
     setText('');
-    setIsNearBottom(true);
   };
 
   const formatTime = (ts: number) => {
@@ -87,7 +205,7 @@ export const GroupChat: React.FC<GroupChatProps> = ({
         <div
           ref={scrollContainerRef}
           onScroll={handleScroll}
-          className="absolute inset-0 overflow-y-auto overscroll-contain p-4 space-y-3 bg-[#FFFDF8]"
+          className="absolute inset-0 overflow-y-auto overscroll-contain touch-pan-y p-4 space-y-3 bg-[#FFFDF8]"
         >
           {messages.length === 0 ? (
             <div className="h-full flex items-center justify-center text-xs text-slate-400">
@@ -155,7 +273,10 @@ export const GroupChat: React.FC<GroupChatProps> = ({
           <button
             key={phrase}
             type="button"
-            onClick={() => onSendMessage(phrase)}
+            onClick={() => {
+              isNearBottomRef.current = true;
+              onSendMessage(phrase);
+            }}
             className="min-h-[36px] px-3 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium whitespace-nowrap shrink-0 transition-colors"
           >
             {phrase}
